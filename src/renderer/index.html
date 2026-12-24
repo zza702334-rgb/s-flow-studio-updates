@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ur" data-theme="peach">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src 'self' file: blob:; style-src 'self'; script-src 'self'">
+<title>S Flow Studio</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="bg-waves" aria-hidden="true">
+  <svg viewBox="0 0 1440 900" preserveAspectRatio="none">
+    <g fill="none" stroke-linecap="round">
+      <path class="wave w1" d="M-60 640 C 240 520, 420 760, 720 640 S 1200 500, 1520 640"/>
+      <path class="wave w2" d="M-60 700 C 260 580, 460 820, 760 700 S 1240 560, 1520 700"/>
+      <path class="wave w3" d="M-60 580 C 220 470, 400 700, 700 580 S 1180 450, 1520 580"/>
+      <path class="wave w4" d="M-60 760 C 280 650, 500 880, 800 760 S 1280 620, 1520 760"/>
+      <path class="wave w5" d="M-60 180 C 300 90, 560 260, 900 170 S 1280 80, 1520 180"/>
+      <path class="wave w6" d="M-60 120 C 320 40, 600 200, 940 120 S 1300 30, 1520 120"/>
+    </g>
+  </svg>
+  <span class="orb orb1"></span><span class="orb orb2"></span><span class="orb orb3"></span><span class="orb orb4"></span>
+</div>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-logo"><img src="../../assets/logo-spectacular.webp" alt="S Flow Studio logo"></span>
+    <div>
+      <h1>S Flow <span>Studio</span></h1>
+      <p>Video banao &middot; 2K upscale karo</p>
+    </div>
+  </div>
+  <div class="top-right">
+    <div class="theme-picker" role="group" aria-label="Theme chuno">
+      <button type="button" class="theme-btn" data-theme-btn="pearl"><i class="sw sw-pearl"></i>Pearl White</button>
+      <button type="button" class="theme-btn" data-theme-btn="peach"><i class="sw sw-peach"></i>Peach Glow</button>
+      <button type="button" class="theme-btn" data-theme-btn="sunset"><i class="sw sw-sunset"></i>Sunset Orange</button>
+    </div>
+    <div class="update-box">
+      <span id="updateDot" class="update-dot" data-state="idle" aria-hidden="true"></span>
+      <span id="updateStatus" class="update-status">Server se connect ho raha hai…</span>
+      <button type="button" id="checkUpdateBtn" class="btn btn-ghost btn-small">Check Update</button>
+      <span id="versionLabel" class="version-label"></span>
+    </div>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="hero-copy">
+    <p class="hero-kicker">&#10022; S FLOW STUDIO &#10022;</p>
+    <h2>Apni video ko<br><em>chamka do.</em></h2>
+    <p class="hero-sub">Account chuno, prompt likho, Flow mein video banao &mdash; phir yahin 2K upscale karke download karo.</p>
+    <ol class="steps">
+      <li><b>1</b><span>Account<br>select karo</span></li>
+      <li class="step-arrow">&#8594;</li>
+      <li><b>2</b><span>Prompt<br>likho</span></li>
+      <li class="step-arrow">&#8594;</li>
+      <li><b>3</b><span>Video<br>banao</span></li>
+      <li class="step-arrow">&#8594;</li>
+      <li><b>4</b><span>2K Upscale<br>karo</span></li>
+    </ol>
+  </div>
+
+  <div class="hero-logo" aria-hidden="true">
+    <span class="play-ring ring1"></span>
+    <span class="play-ring ring2"></span>
+    <span class="play-ring ring3"></span>
+    <span class="logo-glow"></span>
+    <div class="logo-stage">
+      <img class="logo-main" src="../../assets/logo-spectacular.webp" alt="">
+      <span class="logo-shine"></span>
+    </div>
+    <span class="spark s1">&#10022;</span><span class="spark s2">&#10022;</span>
+    <span class="spark s3">&#10022;</span><span class="spark s4">&#10022;</span>
+    <span class="spark s5">&#10022;</span><span class="spark s6">&#10022;</span>
+    <span class="spark s7">&#10022;</span><span class="spark s8">&#10022;</span>
+    <span class="flow-line fl1"></span><span class="flow-line fl2"></span><span class="flow-line fl3"></span>
+  </div>
+</section>
+
+<main class="layout">
+  <!-- Accounts -->
+  <section class="panel accounts-panel" aria-label="Accounts">
+    <div class="panel-head">
+      <h3><span class="head-num">1</span> Accounts</h3>
+      <span id="accountCount" class="pill"></span>
+    </div>
+    <p class="panel-hint">Jo account use karna hai, us par click karo. Credits har account ke alag hain.</p>
+    <div class="total-panel" aria-label="Kul credits">
+      <div class="total-main">
+        <span class="total-label">Kul credits</span>
+        <span id="totalCredits" class="total-num">0</span>
+      </div>
+      <p class="total-note">Kul credits (saare accounts mila kar nazar ke liye, har account ke alag hain)</p>
+      <div class="total-counts">
+        <span id="totalAccounts" class="pill">0 accounts</span>
+        <span id="totalActive" class="pill pill-active"><span class="status-light light-active" aria-hidden="true"></span>0 active</span>
+      </div>
+      <p class="refresh-note"><b>Credits refresh:</b> pehli video banane ke agle din fresh 50 milte hain; bache hue credits agle din nahi jate.</p>
+      <p id="appResetNote" class="refresh-note refresh-app"></p>
+    </div>
+    <div class="add-row">
+      <input id="newAccountName" type="text" placeholder="Naye account ka naam likho" maxlength="60">
+      <button type="button" id="addAccountBtn" class="btn btn-primary">+ Add Account</button>
+    </div>
+    <div id="accountList" class="account-list"></div>
+  </section>
+
+  <!-- Studio -->
+  <section class="studio-col">
+
+    <section class="panel models-panel" aria-label="Flow models">
+      <div class="panel-head">
+        <h3><span class="head-num">&#10022;</span> Model select karo</h3>
+        <span class="pill pill-gold">Original model Flow ke andar</span>
+      </div>
+      <div class="model-grid">
+        <button type="button" class="model-card" data-model="veo-3.1-lite" aria-pressed="false"><span class="model-check" aria-hidden="true">&#10003;</span>
+          <p class="model-name">Veo 3.1 Lite</p>
+          <p class="model-cost"><b>10 credits</b> / video</p>
+          <p class="model-meta">4 / 6 / 8 second &middot; 720p</p>
+        </button>
+        <button type="button" class="model-card" data-model="gemini-omni-flash-1.2" aria-pressed="false"><span class="model-check" aria-hidden="true">&#10003;</span>
+          <p class="model-name">Gemini Omni Flash 1.2</p>
+          <p class="model-cost"><b>360p: 1 credit/sec</b> &middot; <b>720p: 3 credits/sec</b></p>
+          <p class="model-meta">10 second tak &middot; free accounts par</p>
+        </button>
+      </div>
+      <p class="panel-hint">Yahan model select karo, phir Flow mein wahi model choose karna — asal model select Flow ke andar hota hai. Software selected account khol kar wahi original model deta hai jo Google Flow mein chal raha hai. Credits ki ye qeemat Google Flow ki maujooda hai, Google badal bhi sakta hai.</p>
+      <div class="btn-row">
+        <button type="button" id="openModelBtn" class="btn btn-primary">&#9654; Flow mein model kholo</button>
+      </div>
+    </section>
+
+    <section class="panel prompt-panel" aria-label="Prompt aur video">
+      <div class="panel-head">
+        <h3><span class="head-num">2</span> Prompt likho, <span class="head-num">3</span> Video banao</h3>
+        <span id="selectedLabel" class="pill pill-gold"></span>
+      </div>
+      <textarea id="promptInput" rows="4" placeholder="Yahan apna video prompt likho&hellip; masalan: A golden phoenix flying over a sunset city, cinematic, smooth camera move"></textarea>
+      <div class="btn-row">
+        <button type="button" id="openFlowBtn" class="btn btn-primary btn-big">&#9654; Open Flow</button>
+        <button type="button" id="makeVideoBtn" class="btn btn-coral btn-big">Video Banao (Prompt Copy + Flow Kholo)</button>
+      </div>
+      <p class="panel-hint">Flow selected account mein khulega. Video ban jaye to download karke neeche Library mein import karo.</p>
+    </section>
+
+
+
+    <section class="panel player-panel" aria-label="Video player">
+      <div class="panel-head">
+        <h3><span class="head-num">4</span> Video dekho aur 2K Upscale karo</h3>
+        <span id="nowPlaying" class="pill"></span>
+      </div>
+      <div class="player-wrap">
+        <video id="videoPlayer" controls preload="metadata"></video>
+        <div id="playerEmpty" class="player-empty">
+          <span class="player-empty-play">&#9654;</span>
+          <p>Library se video chuno, yahan chalega.</p>
+        </div>
+      </div>
+      <div class="btn-row mode-row" role="group" aria-label="Upscale mode chuno">
+        <button type="button" id="modeServer2kBtn" class="btn btn-primary mode-btn active">&#10022; Server AI 2K</button>
+        <button type="button" id="modeServer4kBtn" class="btn btn-ghost mode-btn">&#10022; Server AI 4K</button>
+        <button type="button" id="modePcHalka2kBtn" class="btn btn-ghost mode-btn">PC AI 2K Halka</button>
+        <button type="button" id="modePcHalka4kBtn" class="btn btn-ghost mode-btn">PC AI 4K Halka</button>
+        <button type="button" id="modePcFullBtn" class="btn btn-ghost mode-btn">PC AI Full (tez)</button>
+        <button type="button" id="modeFastBtn" class="btn btn-ghost mode-btn">Fast 2K (AI nahi)</button>
+      </div>
+      <p class="panel-hint" id="modeHint">Server AI asal AI se video bara karega, tumhare PC par koi load nahi parega. Server lagne par yahan address dalna hoga.</p>
+      <div class="server-settings">
+        <div id="serverList" class="server-list"></div>
+        <input id="serverName" type="text" placeholder="Server ka naam (masalan Modal)" autocomplete="off">
+        <input id="serverEndpoint" type="text" placeholder="AI server address (masalan https://ai.example.com)" autocomplete="off">
+        <input id="serverApiKey" type="password" placeholder="Server token (API key)" autocomplete="off">
+        <button type="button" id="saveServerBtn" class="btn btn-ghost btn-small">+ Server Add Karo</button>
+        <span id="serverSettingsStatus" class="panel-hint"></span>
+      </div>
+      <p class="panel-hint">Servers tartib se try hote hain. Ek server limit par ruk jaye to agla khud lag jata hai.</p>
+      <div class="btn-row">
+        <button type="button" id="upscaleBtn" class="btn btn-primary btn-big">&#10022; Server AI 2K Karo</button>
+        <button type="button" id="pauseUpscaleBtn" class="btn btn-ghost btn-big" disabled>Pause</button>
+        <button type="button" id="cancelUpscaleBtn" class="btn btn-ghost btn-big" disabled>Roko (Cancel)</button>
+      </div>
+      <div id="upscaleProgressWrap" class="progress-wrap" hidden>
+        <div class="progress-track"><div id="upscaleProgressBar" class="progress-bar"></div></div>
+        <p id="upscaleProgressText" class="progress-text"></p>
+      </div>
+      <div class="btn-row">
+        <button type="button" id="downloadOriginalBtn" class="btn btn-coral">&#8681; Original Download</button>
+        <button type="button" id="download2kBtn" class="btn btn-gold" disabled>&#8681; 2K Download</button>
+      </div>
+      <p class="panel-hint">Download button dabane se file wala folder khul jayega &mdash; wahan se file le lo.</p>
+    </section>
+
+    <section class="panel library-panel" aria-label="Library">
+      <div class="panel-head">
+        <h3>Meri Library</h3>
+        <button type="button" id="importBtn" class="btn btn-primary btn-small">+ Video Import Karo</button>
+      </div>
+      <div id="libraryList" class="library-list"></div>
+    </section>
+  </section>
+</main>
+
+<p id="toast" class="toast" role="status" aria-live="polite"></p>
+<footer class="footer">S Flow Studio &middot; Account select karo &rarr; Prompt likho &rarr; Video banao &rarr; 2K Upscale karo</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
