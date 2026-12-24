@@ -259,8 +259,28 @@ test('0.1.2: NSIS installer purani app band honay ka intezar karta hai', () => {
   assert.match(nsh, /Sleep 2000/);
   assert.ok(!/taskkill/i.test(nsh.replace(/;.*$/gm, '')));
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.1.2');
+  assert.equal(pkg.version, '0.1.3');
   // Accounts/userData uninstall par delete nahi hota.
   assert.equal(pkg.build.nsis.deleteAppDataOnUninstall, false);
-  assert.equal(version.CURRENT_VERSION, '0.1.2');
+  assert.equal(version.CURRENT_VERSION, '0.1.3');
+});
+
+test('0.1.3: NSIS purani folder khud retry-clean karta hai, uninstall fail par bhi aage badhta hai', () => {
+  const nsh = fs.readFileSync(path.join(__dirname, '..', 'build', 'installer.nsh'), 'utf8');
+  // Teen parat: init wait, install-section pre-clean, uninstall check fallback
+  assert.match(nsh, /!macro customInit/);
+  assert.match(nsh, /!macro customCheckAppRunning/);
+  assert.match(nsh, /!macro customUnInstallCheck/);
+  // Akela leftover process bhi pakra jaye (@(...).Count bug fix)
+  assert.match(nsh, /@\(Get-CimInstance Win32_Process/);
+  assert.match(nsh, /\.Count -gt 0/);
+  // Folder retry-clean guard ke saath
+  assert.match(nsh, /RMDir \/r "\$R8"/);
+  assert.match(nsh, /StrCmp \$0 "S Flow Studio"/);
+  // Uninstaller na mile (aadhi install) to aage badho; exe gayab ho to install jaari
+  assert.match(nsh, /IfErrors 0 sflow_check_result/);
+  assert.match(nsh, /FileExists.*APP_EXECUTABLE_FILENAME/);
+  // Kill kabhi nahi, userData kabhi nahi
+  assert.ok(!/taskkill|Stop-Process/i.test(nsh.replace(/;.*$/gm, '')));
+  assert.ok(!/Roaming|APPDATA.*RMDir|RMDir.*APPDATA/i.test(nsh.replace(/;.*$/gm, '')));
 });
