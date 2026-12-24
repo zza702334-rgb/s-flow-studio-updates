@@ -182,6 +182,9 @@ function hasSavedLogin(profileDir, fsImpl = fs) {
     path.join(profileDir, 'Default', 'Network', 'Cookies'),
     path.join(profileDir, 'Default', 'Cookies'),
     path.join(profileDir, 'Default', 'Login Data'),
+    // Embedded Electron partition layout: <partition>/Network/Cookies
+    path.join(profileDir, 'Network', 'Cookies'),
+    path.join(profileDir, 'Cookies'),
   ];
   for (const file of candidates) {
     try {
@@ -203,12 +206,21 @@ function normalizePathForMatch(value) {
  */
 function commandLinesIncludeProfile(commandLinesText, profileDir) {
   if (!commandLinesText || !profileDir) return false;
-  const needle = normalizePathForMatch(profileDir);
+  const needle = normalizePathForMatch(profileDir).replace(/\/+$/, '');
   return String(commandLinesText)
     .split(/\r?\n/)
     .some((line) => {
       const hay = normalizePathForMatch(line);
-      return hay.includes('--user-data-dir') && hay.includes(needle);
+      if (!hay.includes('--user-data-dir')) return false;
+      // Sirf poora path mile: '.../abc' ka needle '.../abc2' wali line par
+      // false running (jhooti green light) nahi dena chahiye.
+      let at = hay.indexOf(needle);
+      while (at >= 0) {
+        const after = hay[at + needle.length] || '';
+        if (!/[a-z0-9-]/.test(after)) return true;
+        at = hay.indexOf(needle, at + 1);
+      }
+      return false;
     });
 }
 

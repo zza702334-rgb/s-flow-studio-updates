@@ -7,7 +7,7 @@
  * Abhi published=false hai, is liye koi update offer nahi hoti.
  */
 
-const CURRENT_VERSION = '0.1.4';
+const CURRENT_VERSION = '0.1.5';
 const UPDATE_MANIFEST_URL = 'https://s-flow-studio-updates.zza702334.workers.dev/stable/latest.json';
 
 /** "1.2.3" / "v1.2" / "1.2.3-beta.1" parse karta hai; ghalat ho to null. */

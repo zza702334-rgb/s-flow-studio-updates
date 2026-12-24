@@ -15,15 +15,14 @@ function tmpDir() {
 }
 
 // ---------------------------------------------------------------- upscale
-test('upscale args: 2560x1440 fit, lanczos, even dimensions, unsharp/hqdn3d', () => {
+test('upscale args: exact 2560x1440 blurred-pad, lanczos, even dimensions', () => {
   const args = upscale.buildUpscaleArgs({ input: 'in.mp4', output: 'in_2K.mp4' });
   const joined = args.join(' ');
   assert.match(joined, /scale=2560:1440/);
   assert.match(joined, /force_original_aspect_ratio=decrease/);
   assert.match(joined, /force_divisible_by=2/);
   assert.match(joined, /flags=lanczos/);
-  assert.match(joined, /hqdn3d/);
-  assert.match(joined, /unsharp/);
+  assert.match(joined, /gblur=sigma=40/);
   assert.ok(args.includes('-i') && args.includes('in.mp4'));
   assert.equal(args[args.length - 1], 'in_2K.mp4');
 });

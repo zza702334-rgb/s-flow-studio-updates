@@ -49,6 +49,11 @@
     const clickables = () => Array.from(doc.querySelectorAll(
       'button,[role="button"],[role="tab"],[role="option"],[role="menuitem"],[role="radio"],a'));
     const findBy = (pred) => clickables().filter(visible).find((el) => pred(labelOf(el), el));
+    // Settings chip ki summary (masalan "Video 720p 4s crop_9_16 x1") option
+    // nahi hai; use aspect/resolution/duration samajhna jhooti verify hogi.
+    const isChipSummary = (t) => /crop_/.test(t) && /x\d/.test(t);
+    const findOption = (pred) => clickables().filter(visible)
+      .find((el) => !isChipSummary(labelOf(el)) && pred(labelOf(el), el));
     async function waitFor(pred, timeoutMs) {
       const end = Date.now() + (timeoutMs || 15000);
       while (Date.now() < end) {
@@ -127,9 +132,10 @@
     } else if (videoTab) steps.push('video-tab');
 
     /* 4. Model select */
-    const modelOption = () => findBy((t) => cfg.modelAliases.some((a) => t.includes(a))
+    // Chip summary mein model naam ho to wo model option nahi hai.
+    const modelOption = () => findOption((t) => cfg.modelAliases.some((a) => t.includes(a))
       && !/arrow_drop_down/.test(t))
-      || findBy((t) => cfg.modelAliases.some((a) => t.includes(a)));
+      || findOption((t) => cfg.modelAliases.some((a) => t.includes(a)));
     let opt = modelOption();
     if (!opt || /arrow_drop_down/.test(labelOf(opt))) {
       const dropdown = opt || findBy((t) => /omni|veo|nano banana/.test(t));
@@ -150,7 +156,7 @@
 
     /* 5. Aspect ratio: 9:16 ya 16:9, jo select kiya wahi */
     const aspectToken = cfg.aspect.replace(':', '_');
-    const aspectBtn = await waitFor(() => findBy((t) =>
+    const aspectBtn = await waitFor(() => findOption((t) =>
       t.includes(cfg.aspect) || t.includes('crop_' + aspectToken)), 6000);
     if (!aspectBtn) {
       return fail('aspect', 'Flow ke andar size ' + cfg.aspect + ' wala option nahi mila. Video nahi banayi gayi, credits nahi kate.');
@@ -162,7 +168,7 @@
     steps.push('aspect:' + cfg.aspect);
 
     /* 6. Resolution */
-    const resBtn = findBy((t) => new RegExp('(^|\\s)' + cfg.resolution + '(\\s|$)').test(t));
+    const resBtn = findOption((t) => new RegExp('(^|\\s)' + cfg.resolution + '(\\s|$)').test(t));
     if (resBtn) {
       if (!isSelected(resBtn)) { resBtn.click(); await sleep(700); }
       steps.push('resolution:' + cfg.resolution);
@@ -173,7 +179,7 @@
     }
 
     /* 7. Duration: button ya Length slider */
-    const durBtn = findBy((t) => new RegExp('(^|\\s)' + cfg.duration + 's(\\s|$)').test(t));
+    const durBtn = findOption((t) => new RegExp('(^|\\s)' + cfg.duration + 's(\\s|$)').test(t));
     if (durBtn) {
       if (!isSelected(durBtn)) { durBtn.click(); await sleep(700); }
       steps.push('duration:' + cfg.duration + 's');
@@ -206,7 +212,11 @@
     }
 
     /* 8. Outputs x1 (credits bachane ke liye hamesha ek video) */
-    const x1 = findBy((t) => /(^|\s)x1(\s|$)/.test(t));
+    const x1 = findOption((t) => /(^|\s)x1(\s|$)/.test(t));
+    if (!x1 && findOption((t) => /(^|\s)x[2-9](\s|$)/.test(t))) {
+      // x2/x3 select ho aur x1 na mile to credits zyada kat sakte hain.
+      return fail('outputs', 'Flow mein ek video (x1) wala option nahi mila. Zyada credits katne se bachne ke liye video nahi banayi gayi, credits nahi kate.');
+    }
     if (x1 && !isSelected(x1)) { x1.click(); await sleep(500); }
     if (x1) steps.push('outputs:x1');
 
@@ -250,7 +260,8 @@
 
     /* 11. Generate khud dabao, sirf ek dafa */
     const genBtn = await waitFor(() => findBy((t) =>
-      /arrow_forward/.test(t) || /(^|\s)(create|generate)(\s|$)/.test(t)), 8000);
+      (/arrow_forward/.test(t) || /(^|\s)(create|generate)(\s|$)/.test(t))
+      && !/project|new/.test(t)), 8000);
     if (!genBtn) {
       return fail('generate', 'Flow ka Generate button nahi mila. Video nahi banayi gayi, credits nahi kate.');
     }
@@ -264,7 +275,7 @@
       const text = norm(doc.body && (doc.body.innerText || doc.body.textContent));
       if (/generating|creating your|in progress|queued/.test(text)) return true;
       if (/\b\d{1,3}%/.test(text)) return true;
-      const btn = findBy((t) => /arrow_forward/.test(t) || /(^|\s)(create|generate)(\s|$)/.test(t));
+      const btn = findBy((t) => (/arrow_forward/.test(t) || /(^|\s)(create|generate)(\s|$)/.test(t)) && !/project|new/.test(t));
       if (!btn) return true;
       const nowText = norm(box.value !== undefined ? box.value : box.textContent);
       return nowText === '' || !nowText.includes(norm(cfg.prompt).slice(0, 40));
@@ -293,13 +304,16 @@
       if (fresh) {
         let node = fresh;
         for (let depth = 0; depth < 6 && node; depth++) {
-          const btn = Array.from(node.querySelectorAll ? node.querySelectorAll('button,[role="button"],a') : [])
-            .find((el) => /download/.test(norm((el.getAttribute && el.getAttribute('aria-label')) + ' ' + (el.innerText || el.textContent))));
+          const vidsHere = node.querySelectorAll ? node.querySelectorAll('video').length : 0;
+          const btn = vidsHere > 1 ? null
+            : Array.from(node.querySelectorAll ? node.querySelectorAll('button,[role="button"],a') : [])
+              .find((el) => !el.disabled && /download/.test(norm((el.getAttribute && el.getAttribute('aria-label')) + ' ' + (el.innerText || el.textContent))));
           if (btn) {
             btn.click();
             await sleep(1200);
             const menuItem = Array.from(doc.querySelectorAll('button,[role="menuitem"],[role="option"]'))
-              .find((el) => /original|720p|download/.test(norm((el.getAttribute && el.getAttribute('aria-label')) + ' ' + (el.innerText || el.textContent))));
+              .find((el) => /original|720p/.test(norm((el.getAttribute && el.getAttribute('aria-label')) + ' ' + (el.innerText || el.textContent)))
+                && !/1080|upscal|4k|2k/.test(norm((el.getAttribute && el.getAttribute('aria-label')) + ' ' + (el.innerText || el.textContent))));
             if (menuItem && menuItem !== btn) menuItem.click();
             return { ok: true, step: 'download-clicked' };
           }

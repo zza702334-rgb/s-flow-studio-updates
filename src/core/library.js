@@ -116,12 +116,18 @@ function importVideo(sourcePath, libraryDir, fsImpl = fs) {
 }
 
 /** Path library folder ke andar hai ya nahi (path traversal se hifazat). */
-function isPathInsideDir(filePath, dir) {
+function isPathInsideDir(filePath, dir, platform = process.platform) {
   if (!filePath || !dir) return false;
-  const resolvedFile = path.resolve(filePath);
-  const resolvedDir = path.resolve(dir);
-  return resolvedFile === resolvedDir
-    || resolvedFile.startsWith(resolvedDir + path.sep);
+  const pathImpl = platform === 'win32' ? path.win32 : path;
+  let resolvedFile = pathImpl.resolve(filePath);
+  let resolvedDir = pathImpl.resolve(dir);
+  if (platform === 'win32') {
+    resolvedFile = resolvedFile.toLowerCase();
+    resolvedDir = resolvedDir.toLowerCase();
+  }
+  const prefix = resolvedDir.endsWith(pathImpl.sep)
+    ? resolvedDir : resolvedDir + pathImpl.sep;
+  return resolvedFile === resolvedDir || resolvedFile.startsWith(prefix);
 }
 
 module.exports = {

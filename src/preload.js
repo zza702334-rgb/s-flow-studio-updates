@@ -18,7 +18,7 @@ function subscribe(channel, callback) {
 contextBridge.exposeInMainWorld('sflow', {
   /** Poori state: { accounts, selectedId, library, version, updateStatus } */
   getState: () => ipcRenderer.invoke('sflow:get-state'),
-  addAccount: () => ipcRenderer.invoke('sflow:add-account'),
+  addAccount: (name) => ipcRenderer.invoke('sflow:add-account', name),
   renameAccount: (id, name) => ipcRenderer.invoke('sflow:rename-account', id, name),
   deleteAccount: (id) => ipcRenderer.invoke('sflow:delete-account', id),
   selectAccount: (id) => ipcRenderer.invoke('sflow:select-account', id),

@@ -34,7 +34,13 @@ function normalizeEndpoint(raw) {
     return null;
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-  return value;
+  if (url.username || url.password) return null; // credentials URL mein kabhi nahi
+  const host = url.hostname.toLowerCase();
+  const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  if (url.protocol === 'http:' && !isLocal) return null; // token plaintext par nahi jayega
+  url.search = '';
+  url.hash = '';
+  return url.toString().replace(/\/+$/, '');
 }
 
 function jobUrls(endpoint, jobId) {
@@ -117,7 +123,12 @@ function requestJson(urlString, { method = 'GET', apiKey = '', signal } = {}) {
       signal,
     }, (res) => {
       const chunks = [];
-      res.on('data', (c) => chunks.push(c));
+      let received = 0;
+      res.on('data', (c) => {
+        received += c.length;
+        if (received > 1024 * 1024) { req.destroy(new Error('Server jawab bohat bara hai.')); return; }
+        chunks.push(c);
+      });
       res.on('end', () => {
         const text = Buffer.concat(chunks).toString('utf8');
         if (res.statusCode >= 200 && res.statusCode < 300) {
@@ -130,6 +141,7 @@ function requestJson(urlString, { method = 'GET', apiKey = '', signal } = {}) {
         }
       });
     });
+    req.setTimeout(30000, () => req.destroy(new Error('Server jawab mein zyada waqt lag gaya.')));
     req.on('error', reject);
     req.end();
   });
@@ -145,8 +157,8 @@ function uploadVideo({ endpoint, apiKey = '', filePath, target = '2K', onProgres
     const fileName = path.basename(filePath);
     const head = Buffer.from(
       `--${boundary}\r\nContent-Disposition: form-data; name="target"\r\n\r\n${target === '4K' ? '4K' : '2K'}\r\n`
-      + `--${boundary}\r\nContent-Disposition: form-data; name="video"; filename="${fileName.replace(/"/g, '')}"\r\n`
-      + 'Content-Type: video/mp4\r\n\r\n',
+      + `--${boundary}\r\nContent-Disposition: form-data; name="video"; filename="${fileName.replace(/[\r\n"]/g, '')}"\r\n`
+      + `Content-Type: ${{ '.webm': 'video/webm', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska' }[path.extname(fileName).toLowerCase()] || 'video/mp4'}\r\n\r\n`,
     );
     const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
     const fileSize = fs.statSync(filePath).size;
@@ -179,6 +191,7 @@ function uploadVideo({ endpoint, apiKey = '', filePath, target = '2K', onProgres
         }
       });
     });
+    req.setTimeout(120000, () => req.destroy(new Error('Upload ruk gaya, server jawab nahi de raha.')));
     req.on('error', reject);
     req.write(head);
     let sent = 0;
@@ -189,7 +202,7 @@ function uploadVideo({ endpoint, apiKey = '', filePath, target = '2K', onProgres
         onProgress(Math.round((sent / fileSize) * 15));
       }
     });
-    stream.on('error', reject);
+    stream.on('error', (err) => { try { req.destroy(); } catch (_) {} reject(err); });
     stream.pipe(req, { end: false });
     stream.on('end', () => req.end(tail));
   });
@@ -213,6 +226,12 @@ function downloadResult({ endpoint, apiKey = '', jobId, outputPath, onProgress, 
         reject(err);
         return;
       }
+      const ctype = String(res.headers['content-type'] || '').toLowerCase();
+      if (/text\/html|application\/json/.test(ctype)) {
+        res.resume();
+        reject(new Error('Server ne video ki jagah ghalat jawab bheja.'));
+        return;
+      }
       const total = Number(res.headers['content-length']) || 0;
       let done = 0;
       const out = fs.createWriteStream(outputPath);
@@ -223,10 +242,15 @@ function downloadResult({ endpoint, apiKey = '', jobId, outputPath, onProgress, 
         }
       });
       res.pipe(out);
-      out.on('finish', () => resolve({ bytes: done }));
-      out.on('error', reject);
-      res.on('error', reject);
+      out.on('finish', () => {
+        if (done <= 0) reject(new Error('Server se khaali file aayi, video nahi mili.'));
+        else if (total > 0 && done !== total) reject(new Error('Server se video adhoori aayi hai. Dobara try karein.'));
+        else resolve({ bytes: done });
+      });
+      out.on('error', (err) => { try { res.destroy(); } catch (_) {} reject(err); });
+      res.on('error', (err) => { try { out.destroy(); } catch (_) {} reject(err); });
     });
+    req.setTimeout(120000, () => req.destroy(new Error('Download ruk gaya, server jawab nahi de raha.')));
     req.on('error', reject);
     req.end();
   });
@@ -254,7 +278,7 @@ module.exports = {
 
 function classifyServerError(err) {
   const status = err && err.httpStatus;
-  if (status === 429 || status === 502 || status === 503 || status === 504) return 'fallback';
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) return 'fallback';
   const detail = String((err && (err.detail || err.message)) || '');
   if (/quota|limit|credit|rate.?limit|too many|capacity|busy|unavailable/i.test(detail)) {
     return 'fallback';
@@ -296,7 +320,12 @@ async function checkHealth(endpoint, signal) {
   try {
     const data = await requestJson(`${base}/health`, { signal });
     return !!(data && data.ok);
-  } catch (_) {
+  } catch (err) {
+    if (signal && signal.aborted) {
+      const e = new Error('cancelled');
+      e.cancelled = true;
+      throw e;
+    }
     return false;
   }
 }
