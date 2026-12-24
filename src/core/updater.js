@@ -44,13 +44,25 @@ function sha512Matches(buffer, expected) {
 
 function verifySha512(filePath, expected, fsImpl = fs) {
   if (!expected) return true; // manifest mein na ho to check skip
-  let data;
+  // Hash chhote tukron mein: 176 MB installer poora memory mein kabhi nahi.
+  let fd;
   try {
-    data = fsImpl.readFileSync(filePath);
+    fd = fsImpl.openSync(filePath, 'r');
+    const hash = crypto.createHash('sha512');
+    const buffer = Buffer.alloc(1024 * 1024);
+    let read;
+    while ((read = fsImpl.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+      hash.update(buffer.subarray(0, read));
+    }
+    const digest = hash.digest();
+    const clean = String(expected).trim();
+    if (/^[0-9a-fA-F]{128}$/.test(clean)) return digest.toString('hex') === clean.toLowerCase();
+    return digest.toString('base64') === clean;
   } catch (_) {
     return false;
+  } finally {
+    if (fd !== undefined) { try { fsImpl.closeSync(fd); } catch (_) { /* ignore */ } }
   }
-  return sha512Matches(data, expected);
 }
 
 /** Download ki hui file ka size + sha512 verify. Return { ok, errors }. */
@@ -200,55 +212,223 @@ function nextRetryDelayMs(failureCount) {
   return Math.min(max, base * (2 ** n));
 }
 
-/**
- * File download karta hai, progress callback ke saath:
- * onProgress({ percent, mbDone, mbTotal, bytesDone, bytesTotal })
- * Stream available ho to stream, warna poora buffer (tests ke liye).
- */
-async function downloadFile({ url, destPath, fetchImpl = globalThis.fetch, onProgress } = {}) {
-  const response = await fetchImpl(url);
-  if (!response || !response.ok) {
-    throw new Error(`Download shuru nahi ho saka (status ${response ? response.status : 'maloom nahi'}).`);
-  }
-  const totalHeader = response.headers && typeof response.headers.get === 'function'
-    ? response.headers.get('content-length')
-    : null;
-  const bytesTotal = totalHeader ? parseInt(totalHeader, 10) || 0 : 0;
-  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  const report = (bytesDone) => {
+function isLockError(err) {
+  return err && ['EBUSY', 'EPERM', 'EACCES'].includes(err.code);
+}
+
+/** Asal wajah Roman Urdu mein, code ke saath — wajah kabhi chhupani nahi. */
+function describeDownloadError(err) {
+  if (!err) return 'Maloom nahi wajah.';
+  if (err.romanReason) return err.romanReason;
+  const code = err.code || (err.cause && err.cause.code) || '';
+  const detail = String(err.message || err).slice(0, 200);
+  if (code === 'ENOSPC') return `Disk mein jagah khatam ho gayi hai (${code}: ${detail}). Kuch jagah khaali karke dobara try karein.`;
+  if (isLockError(err)) return `File band/lock hai, shayad antivirus scan kar raha hai (${code}: ${detail}). Thodi dair baad dobara try karein.`;
+  if (code === 'ERR_OUT_OF_MEMORY' || /out of memory/i.test(detail)) return `Memory bhar gayi thi (${code || 'memory'}: ${detail}).`;
+  if (['ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'ECONNREFUSED', 'EAI_AGAIN', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)
+    || /fetch failed|network|socket|terminated/i.test(detail)) {
+    return `Internet connection download ke beech mein toot gaya (${code || 'network'}: ${detail}).`;
+  }
+  return code ? `${detail} (${code})` : detail;
+}
+
+function downloadError(message, props = {}) {
+  const err = new Error(message);
+  Object.assign(err, props);
+  err.romanReason = props.romanReason || message;
+  return err;
+}
+
+/** Purani adhoori .part files saaf (maujooda wali resume ke liye rehti hai). */
+function cleanupStalePartials(destDir, keepPartPath) {
+  let names = [];
+  try { names = fs.readdirSync(destDir); } catch (_) { return 0; }
+  let removed = 0;
+  for (const name of names) {
+    if (!/^S-Flow-Studio-Setup-.*\.exe\.part$/i.test(name)) continue;
+    const full = path.join(destDir, name);
+    if (keepPartPath && path.resolve(full) === path.resolve(keepPartPath)) continue;
+    try { fs.unlinkSync(full); removed += 1; } catch (_) { /* lock ho to agli dafa */ }
+  }
+  return removed;
+}
+
+function fileSize(filePath) {
+  try { return fs.statSync(filePath).size; } catch (_) { return 0; }
+}
+
+/**
+ * Installer download: stream seedha disk par `.part` file mein, memory
+ * mein kabhi poora nahi. Connection toote to Range header se wahin se
+ * resume, chand koshishen khud. Pura honay par .part asal naam par
+ * rename; naam lock ho (antivirus) to intezar, phir doosra naam.
+ */
+async function downloadFile({
+  url, destPath, fetchImpl = globalThis.fetch, onProgress,
+  expectedSize = null, maxAttempts = 4, retryDelayMs = 1000,
+  sleepImpl = sleep,
+} = {}) {
+  const partPath = `${destPath}.part`;
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  const expected = Number.isInteger(expectedSize) && expectedSize > 0 ? expectedSize : null;
+
+  const report = (bytesDone, bytesTotal, extra = {}) => {
     if (typeof onProgress !== 'function') return;
     onProgress({
-      percent: bytesTotal > 0 ? Math.min(100, Math.round((bytesDone / bytesTotal) * 100)) : 0,
+      percent: bytesTotal > 0 ? Math.min(100, Math.floor((bytesDone / bytesTotal) * 100)) : 0,
       mbDone: mb(bytesDone),
       mbTotal: bytesTotal > 0 ? mb(bytesTotal) : 0,
       bytesDone,
       bytesTotal,
+      ...extra,
     });
   };
 
-  let bytesDone = 0;
-  if (response.body && typeof response.body.getReader === 'function') {
-    const reader = response.body.getReader();
-    const chunks = [];
-    for (;;) {
-      // eslint-disable-next-line no-await-in-loop
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(Buffer.from(value));
-      bytesDone += value.length;
-      report(bytesDone);
+  let lastError = null;
+  let resumedFrom = 0;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    let existing = fileSize(partPath);
+    if (expected && existing > expected) {
+      // Ghalat/adhoori purani file: saaf karke shuru se.
+      try { fs.unlinkSync(partPath); } catch (_) { /* neeche open par pata chalega */ }
+      existing = 0;
     }
-    fs.writeFileSync(destPath, Buffer.concat(chunks));
-  } else if (typeof response.arrayBuffer === 'function') {
-    const buffer = Buffer.from(await response.arrayBuffer());
-    bytesDone = buffer.length;
-    fs.writeFileSync(destPath, buffer);
-    report(bytesDone);
-  } else {
-    throw new Error('Download ka jawab samajh nahi aaya.');
+    if (expected && existing === expected && existing > 0) {
+      resumedFrom = existing;
+      report(existing, expected);
+      lastError = null;
+      break;
+    }
+    resumedFrom = existing;
+    try {
+      const headers = existing > 0 ? { range: `bytes=${existing}-` } : {};
+      // eslint-disable-next-line no-await-in-loop
+      const response = await fetchImpl(url, { headers });
+      if (response && response.status === 416 && existing > 0) {
+        // Server kehta hai itna data hai hi nahi: purani part ghalat, saaf.
+        try { fs.unlinkSync(partPath); } catch (_) { /* ignore */ }
+        throw downloadError('Purani adhoori file server se match nahi hui, saaf karke dobara download hoga.', { retryable: true });
+      }
+      if (!response || !response.ok) {
+        const status = response ? response.status : 'maloom nahi';
+        throw downloadError(
+          `Download server ne mana kar diya (status ${status}).`,
+          { retryable: [408, 429, 500, 502, 503, 504].includes(status) },
+        );
+      }
+      let append = existing > 0;
+      if (existing > 0 && response.status === 200) {
+        append = false; // server ne Range nahi mana, shuru se likho
+        existing = 0;
+      }
+      if (response.status === 206) {
+        const range = response.headers && response.headers.get
+          ? String(response.headers.get('content-range') || '') : '';
+        const match = /^bytes (\d+)-/.exec(range);
+        if (!match || Number(match[1]) !== existing) {
+          try { fs.unlinkSync(partPath); } catch (_) { /* ignore */ }
+          throw downloadError('Server ne ghalat jagah se download bheja, saaf karke dobara hoga.', { retryable: true });
+        }
+      }
+      const totalHeader = response.headers && response.headers.get
+        ? response.headers.get('content-length') : null;
+      const remaining = totalHeader ? parseInt(totalHeader, 10) || 0 : 0;
+      const bytesTotal = expected || (remaining > 0 ? existing + remaining : 0);
+      let bytesDone = existing;
+      report(bytesDone, bytesTotal, { attempt, resumedFrom: existing });
+
+      // eslint-disable-next-line no-await-in-loop
+      const handle = await fs.promises.open(partPath, append ? 'a' : 'w');
+      try {
+        if (response.body && typeof response.body.getReader === 'function') {
+          const reader = response.body.getReader();
+          for (;;) {
+            // eslint-disable-next-line no-await-in-loop
+            const { done, value } = await reader.read();
+            if (done) break;
+            // eslint-disable-next-line no-await-in-loop
+            await handle.write(value);
+            bytesDone += value.length;
+            report(bytesDone, bytesTotal, { attempt });
+          }
+        } else if (typeof response.arrayBuffer === 'function') {
+          const buffer = Buffer.from(await response.arrayBuffer());
+          // eslint-disable-next-line no-await-in-loop
+          await handle.write(buffer);
+          bytesDone += buffer.length;
+          report(bytesDone, bytesTotal, { attempt });
+        } else {
+          throw downloadError('Download ka jawab samajh nahi aaya.', { retryable: false });
+        }
+        // eslint-disable-next-line no-await-in-loop
+        await handle.sync();
+      } finally {
+        // eslint-disable-next-line no-await-in-loop
+        await handle.close().catch(() => {});
+      }
+
+      const onDisk = fileSize(partPath);
+      if (expected && onDisk < expected) {
+        throw downloadError(
+          `Download adhoora reh gaya (${mb(onDisk)} MB / ${mb(expected)} MB aaya). Wahin se aage download hoga.`,
+          { retryable: true, bytesDone: onDisk },
+        );
+      }
+      if (expected && onDisk > expected) {
+        try { fs.unlinkSync(partPath); } catch (_) { /* ignore */ }
+        throw downloadError(
+          `Download ka size zyada aa gaya (${onDisk}, chahiye tha ${expected}), file saaf karke dobara hoga.`,
+          { retryable: true, bytesDone: 0 },
+        );
+      }
+      report(onDisk, bytesTotal || onDisk, { attempt });
+      lastError = null;
+      break;
+    } catch (err) {
+      lastError = err;
+      const retryable = err.retryable !== false
+        && !['ENOSPC'].includes(err.code);
+      if (!retryable || attempt >= maxAttempts) break;
+      report(fileSize(partPath), expected || 0, {
+        attempt, retrying: true,
+        message: `Download ruk gaya, wahin se dobara koshish ho rahi hai (${attempt}/${maxAttempts})...`,
+      });
+      // eslint-disable-next-line no-await-in-loop
+      await sleepImpl(retryDelayMs * attempt);
+    }
   }
-  return { destPath, bytesDone, bytesTotal };
+  if (lastError) {
+    const err = downloadError(describeDownloadError(lastError), {
+      code: lastError.code,
+      bytesDone: fileSize(partPath),
+      partPath,
+    });
+    throw err;
+  }
+
+  // .part -> asal naam. Lock (antivirus scan) ho to intezar, phir doosra naam.
+  let finalPath = destPath;
+  for (let i = 0; ; i += 1) {
+    try {
+      if (fs.existsSync(finalPath)) fs.unlinkSync(finalPath);
+      fs.renameSync(partPath, finalPath);
+      break;
+    } catch (err) {
+      if (!isLockError(err) || i >= 5) {
+        if (isLockError(err) && finalPath === destPath) {
+          finalPath = destPath.replace(/\.exe$/i, `-${Date.now()}.exe`);
+          continue;
+        }
+        throw downloadError(describeDownloadError(err), { code: err.code, partPath });
+      }
+      // eslint-disable-next-line no-await-in-loop
+      await sleepImpl(1000);
+    }
+  }
+  const bytesDone = fileSize(finalPath);
+  return { destPath: finalPath, partPath, bytesDone, bytesTotal: expected || bytesDone, resumedFrom };
 }
 
 /**
@@ -309,6 +489,9 @@ async function downloadAndInstallUpdate({
   onProgress,
   spawnImpl = spawn,
   launch = true,
+  maxAttempts,
+  retryDelayMs,
+  sleepImpl,
   pid = process.pid,
   platform = process.platform,
 } = {}) {
@@ -319,17 +502,35 @@ async function downloadAndInstallUpdate({
       percent: 0, mbDone: 0, mbTotal: 0, version: version || null, download: null,
     };
   }
-  const destPath = path.join(destDir, installerFileName(download.url, version, download.fileName));
+  let destPath = path.join(destDir, installerFileName(download.url, version, download.fileName));
+  try { fs.mkdirSync(destDir, { recursive: true }); } catch (_) { /* download par wajah aayegi */ }
+  cleanupStalePartials(destDir, `${destPath}.part`);
+  // Pehle se download shuda sahi file maujood ho to dobara download nahi.
+  if (fs.existsSync(destPath)) {
+    const existingCheck = verifyDownload(destPath, {
+      size: download.size != null ? download.size : null,
+      sha512: download.sha512 || null,
+    });
+    if (!existingCheck.ok) {
+      try { fs.unlinkSync(destPath); } catch (err) {
+        if (isLockError(err)) destPath = destPath.replace(/\.exe$/i, `-${Date.now()}.exe`);
+      }
+    }
+  }
+  let downloadedPath = destPath;
   try {
-    await downloadFile({
-      url: download.url,
-      destPath,
-      fetchImpl,
+    if (!fs.existsSync(destPath)) {
+      const downloaded = await downloadFile({
+        url: download.url,
+        destPath,
+        expectedSize: download.size != null ? download.size : null,
+        maxAttempts, retryDelayMs, sleepImpl,
+        fetchImpl,
       onProgress: (progress) => {
         if (typeof onProgress === 'function') {
           onProgress({
             state: 'downloading',
-            message: `Update download ho raha hai... ${progress.mbDone} MB`
+            message: progress.message || `Update download ho raha hai... ${progress.mbDone} MB`
               + (progress.mbTotal ? ` / ${progress.mbTotal} MB` : '')
               + (progress.percent ? ` (${progress.percent}%)` : ''),
             percent: progress.percent,
@@ -340,15 +541,20 @@ async function downloadAndInstallUpdate({
           });
         }
       },
-    });
-  } catch (_) {
-    try { fs.unlinkSync(destPath); } catch (_) { /* ignore */ }
+      });
+      downloadedPath = downloaded.destPath;
+    }
+  } catch (err) {
+    const done = err.bytesDone || 0;
     return {
       state: 'error',
-      message: 'Update download nahi ho saka. Internet check karke dobara koshish karein.',
-      percent: 0, mbDone: 0, mbTotal: 0, version: version || null, download: null,
+      message: `Update download pura nahi ho saka. Asal wajah: ${describeDownloadError(err)} Adhoori file mehfooz hai, Dobara Try par wahin se aage download hoga.`,
+      percent: download.size ? Math.min(99, Math.floor((done / download.size) * 100)) : 0,
+      mbDone: mb(done), mbTotal: download.size ? mb(download.size) : 0,
+      version: version || null, download: null,
     };
   }
+  destPath = downloadedPath;
 
   const verification = verifyDownload(destPath, {
     size: download.size != null ? download.size : null,
@@ -356,9 +562,10 @@ async function downloadAndInstallUpdate({
   });
   if (!verification.ok) {
     try { fs.unlinkSync(destPath); } catch (_) { /* ignore */ }
+    try { fs.unlinkSync(`${destPath}.part`); } catch (_) { /* ignore */ }
     return {
       state: 'error',
-      message: 'Download ki hui update file sahi verify nahi hui, is liye install nahi ki gayi. Dobara koshish karein.',
+      message: `Download ki hui update file sahi verify nahi hui, is liye install nahi ki gayi. Asal wajah: ${verification.errors.join(' ')} Kharab file saaf kar di hai, Dobara Try par fresh download hoga.`,
       percent: 0, mbDone: 0, mbTotal: 0, version: version || null, download: null,
     };
   }
@@ -366,10 +573,10 @@ async function downloadAndInstallUpdate({
   if (launch) {
     try {
       launchInstaller(destPath, spawnImpl, { pid, platform });
-    } catch (_) {
+    } catch (err) {
       return {
         state: 'error',
-        message: 'Update installer chalna shuru nahi ho saka. App dobara khol kar koshish karein.',
+        message: `Update installer chalna shuru nahi ho saka. Asal wajah: ${describeDownloadError(err)} App dobara khol kar koshish karein.`, 
         percent: 100, mbDone: 0, mbTotal: 0, version: version || null, download: null,
       };
     }
@@ -396,6 +603,8 @@ module.exports = {
   fetchManifest,
   checkForUpdate,
   nextRetryDelayMs,
+  describeDownloadError,
+  cleanupStalePartials,
   downloadFile,
   buildInstallHelperArgs,
   launchInstaller,
