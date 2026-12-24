@@ -49,7 +49,7 @@ if (!app) {
   module.exports = { CURRENT_VERSION, UPDATE_MANIFEST_URL };
 } else {
   const {
-    BrowserWindow, ipcMain, dialog, shell, net, powerMonitor, safeStorage,
+    BrowserWindow, ipcMain, dialog, shell, net, powerMonitor, safeStorage, session,
   } = electron;
 
   // ---------------------------------------------------------------- paths
@@ -348,10 +348,11 @@ if (!app) {
       setUpdateStatus({ ...installResult, connected: true, serverVersion: result.serverVersion });
 
       if (installResult.state === 'installing') {
-        // Installer detached chal raha hai; app band karein taake files
-        // unlock ho jayein aur naya version saaf install ho. taskkill /T
-        // kabhi nahi — normal quit hai.
-        setTimeout(() => app.quit(), 1500);
+        // Wait-helper detached chal raha hai: wo is app ke PID ke band
+        // honay ke baad hi installer chalata hai, is liye app foran normal
+        // quit karti hai taake files unlock ho jayein. taskkill /T kabhi
+        // nahi — normal quit hai.
+        setTimeout(() => app.quit(), 500);
       } else {
         scheduleUpdateCheck(updaterCore.nextRetryDelayMs(updateFailureCount));
         updateFailureCount += 1;
@@ -734,6 +735,12 @@ if (!app) {
       }
       accounts = accountsCore.deleteAccount(accounts, id);
       persistAccounts();
+      // Sirf account delete karne par us ki embedded partition saaf hoti hai.
+      // App restart/update par session kabhi saaf nahi hota — login mehfooz rehta hai.
+      try {
+        const part = session.fromPartition('persist:sflow-' + String(id).replace(/[^A-Za-z0-9-]/g, ''));
+        part.clearStorageData().catch(() => {});
+      } catch (_) { /* ignore */ }
       // Profile folder bhi saaf — login data peeche na rahe.
       const dir = profileDirFor(id);
       if (libraryCore.isPathInsideDir(dir, profilesDir)) {
@@ -882,6 +889,56 @@ if (!app) {
     });
   }
 
+
+  // Embedded Flow: har account ki alag persistent partition
+  // (persist:sflow-<accountId>) — login app restart/update ke baad bhi
+  // mehfooz rehta hai, dobara login nahi manga jata jab tak user khud
+  // sign out na kare. Session yahan kabhi clear nahi hota.
+  const downloadSessions = new WeakSet();
+  function setupEmbeddedFlowContents(contents) {
+    if (!contents || contents.getType() !== 'webview') return;
+    try {
+      const ua = contents.getUserAgent()
+        .replace(/\sElectron\/[\d.]+/g, '')
+        .replace(/\sS Flow Studio\/[\d.]+/g, '');
+      contents.setUserAgent(ua);
+    } catch (_) { /* ignore */ }
+    contents.setWindowOpenHandler(({ url }) => {
+      // Google login popup bhi usi account partition mein khule.
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 1100, height: 800, autoHideMenuBar: true,
+          webPreferences: {
+            session: contents.session,
+            contextIsolation: true, nodeIntegration: false, sandbox: true,
+          },
+        },
+      };
+    });
+    const ses = contents.session;
+    if (ses && !downloadSessions.has(ses)) {
+      downloadSessions.add(ses);
+      ses.on('will-download', (_event, item) => {
+        try {
+          fs.mkdirSync(libraryDir, { recursive: true });
+          let name = item.getFilename() || 'flow-video.mp4';
+          let dest = path.join(libraryDir, name);
+          let n = 1;
+          while (fs.existsSync(dest)) {
+            const ext = path.extname(name);
+            dest = path.join(libraryDir, path.basename(name, ext) + ' (' + n + ')' + ext);
+            n += 1;
+          }
+          item.setSavePath(dest);
+          item.once('done', (_e, state) => {
+            if (state === 'completed') broadcastState();
+          });
+        } catch (_) { /* download apne default raste par jayega */ }
+      });
+    }
+  }
+
   // -------------------------------------------------------------- window
   function createWindow() {
     mainWindow = new BrowserWindow({
@@ -897,7 +954,11 @@ if (!app) {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        webviewTag: true,
       },
+    });
+    mainWindow.webContents.on('did-attach-webview', (_event, contents) => {
+      setupEmbeddedFlowContents(contents);
     });
     mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
     mainWindow.on('closed', () => { mainWindow = null; });
