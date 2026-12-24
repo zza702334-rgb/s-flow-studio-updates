@@ -220,3 +220,42 @@ test('installerFileName: manifest fileName ko tarjeeh, warna URL/default', () =>
   assert.equal(updater.installerFileName('https://x.com/path/setup.exe', '0.2.0'), 'setup.exe');
   assert.equal(updater.installerFileName('bakwas', '0.2.0'), 'S-Flow-Studio-Setup-0.2.0.exe');
 });
+
+test('0.1.2: Windows par installer app band honay ke baad chalta hai (wait-helper)', () => {
+  const calls = [];
+  const spawnImpl = (cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    return { unref() {} };
+  };
+  updater.launchInstaller('C:\\Users\\Zafar\\AppData\\Roaming\\s-flow-studio\\updates\\S-Flow-Studio-Setup-0.1.2.exe',
+    spawnImpl, { pid: 4242, platform: 'win32' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].cmd, 'powershell.exe');
+  assert.equal(calls[0].opts.detached, true);
+  const script = calls[0].args.join(' ');
+  // Helper is app ke PID ka intezar karta hai, phir installer /S chalata hai.
+  assert.match(script, /Get-Process -Id 4242/);
+  assert.match(script, /AddSeconds\(120\)/);
+  assert.match(script, /Start-Process -FilePath 'C:\\Users\\Zafar\\AppData\\Roaming\\s-flow-studio\\updates\\S-Flow-Studio-Setup-0\.1\.2\.exe' -ArgumentList '\/S'/);
+  // App ko zabardasti band karna kabhi nahi.
+  assert.ok(!/taskkill|Stop-Process|Kill\(\)/i.test(script));
+});
+
+test('0.1.2: helper script mein apostrophe wala path safe rehta hai', () => {
+  const args = updater.buildInstallHelperArgs("C:\\Users\\O'Brien\\Setup.exe", 7);
+  assert.match(args.join(' '), /O''Brien/);
+});
+
+test('0.1.2: NSIS installer purani app band honay ka intezar karta hai', () => {
+  const nsh = fs.readFileSync(path.join(__dirname, '..', 'build', 'installer.nsh'), 'utf8');
+  assert.match(nsh, /!macro customInit/);
+  assert.match(nsh, /Get-Process -Name 'S Flow Studio'/);
+  assert.match(nsh, /Sleep 1000/);
+  assert.match(nsh, /Sleep 2000/);
+  assert.ok(!/taskkill/i.test(nsh.replace(/;.*$/gm, '')));
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  assert.equal(pkg.version, '0.1.2');
+  // Accounts/userData uninstall par delete nahi hota.
+  assert.equal(pkg.build.nsis.deleteAppDataOnUninstall, false);
+  assert.equal(version.CURRENT_VERSION, '0.1.2');
+});
