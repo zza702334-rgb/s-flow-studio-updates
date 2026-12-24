@@ -46,10 +46,12 @@ function sampleState() {
    bridge ho to shuru se hi asal "connect ho raha hai" status dikhao,
    version aur server status main process se aate hi bhar jayenge. */
 let state = bridge
-  ? Object.assign(sampleState(), {
-      version: '',
+  ? {
+      accounts: [], selectedId: null, library: [], version: '',
+      totals: { totalCredits: 0, accountCount: 0, activeCount: 0 },
+      creditRefresh: null, serverSettings: null,
       updateStatus: { state: 'checking', message: 'Server se connect ho raha hai…', percent: 0 }
-    })
+    }
   : sampleState();
 let selectedVideoPath = null;
 let upscaleOutputPath = null;
@@ -59,7 +61,10 @@ const automationApi = (typeof window !== 'undefined' && window.SFlowAutomation) 
 let upscaling = false;
 let upscaleMode = 'server-2k';
 let selectedFlowModel = 'veo-3.1-lite';
-try { selectedFlowModel = localStorage.getItem('sflow-model') || selectedFlowModel; } catch (e) {} // 'server' = Server AI (asal plan), 'ai' = PC Real-ESRGAN halka, 'fast' = ffmpeg (AI nahi)
+try { selectedFlowModel = localStorage.getItem('sflow-model') || selectedFlowModel; } catch (e) {}
+if (!['veo-3.1-lite', 'gemini-omni-flash-1.2'].includes(selectedFlowModel)) {
+  selectedFlowModel = 'veo-3.1-lite';
+} // 'server' = Server AI (asal plan), 'ai' = PC Real-ESRGAN halka, 'fast' = ffmpeg (AI nahi)
 const modelSettingsApi = (typeof window !== 'undefined' && window.SFlowModelSettings) || null;
 let selectedModelSettings = { aspect: '9:16', duration: 8, resolution: '720p' };
 try {
@@ -76,6 +81,8 @@ let batchRunning = false;
 let batchCancelled = false;
 let batchDoneCount = 0;
 let batchTotalCount = 0;
+let batchIndexCount = 0;
+let addingAccount = false;
 
 const $ = (id) => document.getElementById(id);
 const els = {};
@@ -203,7 +210,9 @@ function renderRefreshCountdowns() {
     const acc = state.accounts.find((a) => a.id === el.getAttribute('data-refresh-countdown'));
     if (!acc) return;
     el.textContent = acc.expectedRefreshDate
-      ? 'Fresh 50 mein baqi (andaza): ' + formatCountdownHMS(accountRefreshTargetMs(acc) - now)
+      ? (accountRefreshTargetMs(acc) > now
+        ? 'Fresh 50 mein baqi (andaza): ' + formatCountdownHMS(accountRefreshTargetMs(acc) - now)
+        : 'Fresh 50 aa chuke honge (andaza) — video banane par pata chalega')
       : 'Refresh countdown pehli video ke baad shuru hoga · Aadhi raat tak: '
         + formatCountdownHMS(nextMidnightMs(now) - now);
   });
@@ -243,6 +252,12 @@ function refreshTextFor(acc) {
 
 function renderAccounts() {
   const list = els.accountList;
+  // Periodic refresh rename wala khana gum na kare.
+  const preservedRename = list.querySelector('.rename-row');
+  const preservedRenameId = preservedRename && preservedRename.closest('[data-account-id]')
+    ? preservedRename.closest('[data-account-id]').getAttribute('data-account-id') : null;
+  const preservedRenameFocus = preservedRename
+    && preservedRename.contains(document.activeElement);
   list.innerHTML = '';
   const headerTotal = state.accounts.reduce(
     (sum, a) => sum + (Number(a.credits) || 0), 0);
@@ -263,18 +278,23 @@ function renderAccounts() {
     const pct = Math.min(100, Math.round((credits / CREDIT_BAR_MAX) * 100));
     const card = document.createElement('div');
     card.className = 'account-card' + (sel && acc.id === sel.id ? ' selected' : '');
+    card.setAttribute('data-account-id', acc.id);
     card.setAttribute('role', 'button');
     card.setAttribute('tabindex', '0');
     const statusText = acc.running
       ? 'Connect hai — Flow khula hai'
-      : 'Connect hai';
-    const statusClass = acc.running ? 'status-active' : 'status-saved';
-    const lightClass = acc.running ? 'light-active' : 'light-saved';
+      : acc.loginSaved
+        ? 'Connect hai — login save hai'
+        : 'Login baqi hai';
+    const statusClass = acc.running ? 'status-active'
+      : acc.loginSaved ? 'status-saved' : 'status-off';
+    const lightClass = acc.running ? 'light-active'
+      : acc.loginSaved ? 'light-saved' : 'light-off';
     card.innerHTML =
       '<div class="account-top">' +
         '<span class="avatar-wrap"><span class="account-avatar">' + (idx + 1) + '</span>' +
         '<span class="status-light ' + lightClass + '" aria-hidden="true"></span></span>' +
-        '<span style="min-width:0">' +
+        '<span class="min-w-0">' +
           '<span class="account-name">' + escapeHtml(acc.name) + '</span><br>' +
           '<span class="account-sub ' + statusClass + '">' +
             '<span class="status-light ' + lightClass + '" aria-hidden="true"></span>' + statusText +
@@ -287,7 +307,7 @@ function renderAccounts() {
       '<div class="credits-row">' +
         '<span class="credits-label">Credits</span>' +
         '<span class="credits-track"><span class="credits-bar' + (credits <= 10 ? ' low' : '') +
-          '" style="display:block;width:' + pct + '%"></span></span>' +
+          '"></span></span>' +
         '<span class="credits-num">' + credits + '</span>' +
       '</div>' +
       '<p class="account-refresh">' + escapeHtml(refreshTextFor(acc)) + '</p>' +
@@ -300,6 +320,8 @@ function renderAccounts() {
         '<button type="button" class="mini-btn danger" data-act="delete">Delete</button>' +
       '</div>';
 
+    const bar = card.querySelector('.credits-bar');
+    if (bar) bar.style.width = pct + '%';
     card.addEventListener('click', (ev) => {
       if (ev.target.closest('[data-act]')) return;
       selectAccount(acc.id);
@@ -320,10 +342,26 @@ function renderAccounts() {
     });
     list.appendChild(card);
   });
+  if (preservedRename && preservedRenameId) {
+    const host = list.querySelector('[data-account-id="' + preservedRenameId + '"]');
+    if (host) {
+      host.appendChild(preservedRename);
+      if (preservedRenameFocus) {
+        const input = preservedRename.querySelector('input');
+        if (input) input.focus();
+      }
+    }
+  }
 }
 
 function renderLibrary() {
   const list = els.libraryList;
+  // Refresh khule hue 2K/4K options band na kare.
+  const preservedUpscaleOpen = new Set();
+  list.querySelectorAll('.library-item').forEach((el) => {
+    const opts = el.querySelector('.library-upscale-options');
+    if (opts && !opts.hidden) preservedUpscaleOpen.add(el.getAttribute('data-path'));
+  });
   list.innerHTML = '';
   const items = Array.isArray(state.library) ? state.library : [];
   if (!items.length) {
@@ -334,12 +372,13 @@ function renderLibrary() {
   items.forEach((item) => {
     const btn = document.createElement('div');
     btn.className = 'library-item' + (item.path === selectedVideoPath ? ' selected' : '');
+    btn.setAttribute('data-path', item.path);
     btn.setAttribute('role', 'button'); btn.setAttribute('tabindex', '0');
     const meta = [formatSize(item.size), formatDate(item.modified)].filter(Boolean).join(' · ');
     btn.innerHTML =
       '<input type="checkbox" class="library-batch-check" aria-label="Batch upscale ke liye select karo">' +
       '<span class="library-play">&#9654;</span>' +
-      '<span style="min-width:0"><span class="library-name">' + escapeHtml(item.name || item.path) + '</span>' +
+      '<span class="min-w-0"><span class="library-name">' + escapeHtml(item.name || item.path) + '</span>' +
       (meta ? '<br><span class="library-meta">' + escapeHtml(meta) + '</span>' : '') + '</span>';
     const upWrap = document.createElement('span');
     upWrap.className = 'library-upscale-wrap';
@@ -350,6 +389,7 @@ function renderLibrary() {
     upWrap.addEventListener('click', (ev) => ev.stopPropagation());
     const upBtn = upWrap.querySelector('.library-upscale-btn');
     const upOptions = upWrap.querySelector('.library-upscale-options');
+    if (preservedUpscaleOpen.has(item.path)) upOptions.hidden = false;
     upBtn.addEventListener('click', () => {
       upOptions.hidden = !upOptions.hidden;
       upBtn.setAttribute('aria-expanded', upOptions.hidden ? 'false' : 'true');
@@ -501,6 +541,7 @@ function renderAll() {
 }
 
 function updateActionButtons() {
+  const sel = selectedAccount();
   const hasVideo = !!selectedVideoPath;
   els.upscaleBtn.disabled = !hasVideo || upscaling;
   els.cancelUpscaleBtn.disabled = !upscaling;
@@ -512,7 +553,6 @@ function updateActionButtons() {
   if (els.upscaleMenuBtn) els.upscaleMenuBtn.disabled = !hasVideo || upscaling;
   if (els.upscale2kBtn) els.upscale2kBtn.disabled = !hasVideo || upscaling;
   if (els.upscale4kBtn) els.upscale4kBtn.disabled = !hasVideo || upscaling;
-  const sel = selectedAccount();
   els.openFlowBtn.disabled = !sel;
   if (els.reloadFlowBtn) els.reloadFlowBtn.disabled = !sel;
   if (els.openModelBtn) els.openModelBtn.disabled = !sel;
@@ -554,6 +594,12 @@ function applyState(newState) {
       ? `${servers.length} server lage hue hain, tartib se try honge.`
       : 'Abhi koi AI server nahi laga.';
   }
+  ['2K', '4K'].forEach((target) => {
+    if (upscaleOutputs[target]
+        && !state.library.some((v) => v.path === upscaleOutputs[target])) {
+      upscaleOutputs[target] = null;
+    }
+  });
   if (selectedVideoPath && !state.library.some((v) => v.path === selectedVideoPath)) {
     /* video library se gayi to player saaf karo, lekin 2K output rehne do */
     selectedVideoPath = null;
@@ -575,6 +621,7 @@ async function refreshState() {
 
 /* ---------- actions ---------- */
 async function selectAccount(id) {
+  if (generatingVideo) { toast('Video ban rahi hai, account abhi mat badlo. Tayyar honay do.'); return; }
   state.selectedId = id;
   renderAccounts(); renderEmbeddedFlow(); updateActionButtons();
   const result = await callBridge('selectAccount', null, id);
@@ -600,6 +647,7 @@ async function markVideoBanayi(acc) {
     acc.expectedRefreshDate = localDateKey(new Date(Date.now() + 86400000));
     return null;
   }, acc.id);
+  if (bridge && !result) return;
   if (result && typeof result === 'object') applyState(result);
   else if (bridge) await refreshState();
   else renderAll();
@@ -630,6 +678,7 @@ function renameAccount(acc, card) {
     const name = input.value.trim();
     if (!name || name === acc.name) { row.remove(); return; }
     const result = await callBridge('renameAccount', () => { acc.name = name; return null; }, acc.id, name);
+    if (bridge && !result) return;
     if (result && typeof result === 'object') applyState(result);
     else if (bridge) await refreshState();
     else renderAll();
@@ -644,12 +693,20 @@ function renameAccount(acc, card) {
 }
 
 async function deleteAccount(acc) {
+  if (generatingVideo) { toast('Video ban rahi hai, account abhi delete mat karo.'); return; }
   if (!window.confirm('"' + acc.name + '" delete kar dein? Ye wapas nahi aayega.')) return;
+  if (embeddedAccountId === acc.id && els.embeddedFlowWrap) {
+    // Webview pehle band karo taake partition saaf honay ke baad login
+    // data dobara na ban jaye.
+    embeddedAccountId = null;
+    els.embeddedFlowWrap.innerHTML = '';
+  }
   const result = await callBridge('deleteAccount', () => {
     state.accounts = state.accounts.filter((a) => a.id !== acc.id);
     if (state.selectedId === acc.id) state.selectedId = state.accounts[0] ? state.accounts[0].id : null;
     return null;
   }, acc.id);
+  if (bridge && !result) return;
   if (result && typeof result === 'object') applyState(result);
   else if (bridge) await refreshState();
   else renderAll();
@@ -657,6 +714,10 @@ async function deleteAccount(acc) {
 }
 
 async function addAccount() {
+  if (addingAccount) return;
+  if (generatingVideo) { toast('Video ban rahi hai, naya account thodi dair baad banao.'); return; }
+  addingAccount = true;
+  try {
   const input = els.newAccountName;
   const name = input.value.trim() || ('Account ' + (state.accounts.length + 1));
   const result = await callBridge('addAccount', () => {
@@ -665,11 +726,13 @@ async function addAccount() {
     state.selectedId = acc.id;
     return null;
   }, name);
+  if (bridge && !result) return;
   input.value = '';
   if (result && typeof result === 'object') applyState(result);
   else if (bridge) await refreshState();
   else renderAll();
   toast(name + ' add ho gaya');
+  } finally { addingAccount = false; }
 }
 
 async function openFlowForSelected() {
@@ -679,6 +742,7 @@ async function openFlowForSelected() {
     toast('Preview mode: asal app mein fallback Chrome khulega');
     return null;
   }, sel.id);
+  if (bridge && !result) return;
   if (result && typeof result === 'object') applyState(result);
   else if (bridge) { toast(sel.name + ' ka Flow bahar Chrome mein khul raha hai (fallback)'); await refreshState(); }
   else renderAll();
@@ -734,6 +798,13 @@ async function generateVideoInsideFlow() {
   const prompt = els.promptInput ? els.promptInput.value.trim() : '';
   if (!prompt) { toast('Pehle prompt likho'); if (els.promptInput) els.promptInput.focus(); return; }
   if (generatingVideo) return;
+  const estimateNow = modelSettingsApi
+    ? modelSettingsApi.estimateCredits(selectedFlowModel, selectedModelSettings) : 0;
+  if (estimateNow > 0 && sel.credits < estimateNow
+      && !window.confirm(sel.name + ' ke credits kam lag rahe hain (' + sel.credits
+        + ', zaroorat andaza ' + estimateNow + '). Phir bhi video banayein?')) {
+    return;
+  }
   const view = els.embeddedFlowWrap && els.embeddedFlowWrap.firstChild;
   if (!bridge || !view || typeof view.executeJavaScript !== 'function' || !automationApi) {
     if (els.generateStatus) els.generateStatus.textContent = 'Preview mode hai: asal app mein settings khud apply hokar video yahin banegi.';
@@ -747,9 +818,22 @@ async function generateVideoInsideFlow() {
     const script = automationApi.scriptFor(selectedFlowModel, selectedModelSettings, prompt);
     const result = await view.executeJavaScript(script, true);
     if (!result || !result.ok) {
+      if (result && result.uncertain) {
+        // Generate dab gaya tha, credits kat sakte hain: use mark kar do
+        // taake refresh timer sahi andaza dikhaye.
+        await callBridge('markCreditUse', null, sel.id);
+      }
       if (els.generateStatus) els.generateStatus.textContent = (result && result.error) || 'Video shuru nahi ho saki. Neeche Flow panel dekh kar dobara try karo.';
       toast('Video shuru nahi hui, wajah upar likhi hai');
       return;
+    }
+    // Credits ka andaza ghata do aur use mark ho jayega (refresh timer ke liye).
+    const estimate = modelSettingsApi
+      ? modelSettingsApi.estimateCredits(selectedFlowModel, selectedModelSettings) : 0;
+    if (estimate > 0 && sel.credits > 0) {
+      await callBridge('adjustCredits', null, sel.id, -Math.min(estimate, sel.credits));
+    } else {
+      await callBridge('markCreditUse', null, sel.id);
     }
     if (els.generateStatus) els.generateStatus.textContent = 'Video ban rahi hai (' + summary + '). Tayyar hote hi download khud hokar Library mein aa jayegi.';
     toast('Video banna shuru ho gayi hai');
@@ -819,6 +903,7 @@ function setUpscaleProgress(percent, message) {
 }
 
 function startUpscaleTarget(target) {
+  if (upscaling || batchRunning) { toast('Ek upscale pehle se chal raha hai, usay mukammal honay do.'); return; }
   /* Upscale -> 2K/4K: jo chuna wahi shuru. Server mode select ho to server,
      warna PC Halka (lag nahi). Fast mode sirf 2K hai. */
   if (target === '4K') {
@@ -829,6 +914,7 @@ function startUpscaleTarget(target) {
   startUpscale();
 }
 async function startUpscale() {
+  if (upscaling || batchRunning) { toast('Ek upscale pehle se chal raha hai, usay mukammal honay do.'); return; }
   if (!selectedVideoPath) { toast('Pehle Library se video chuno'); return; }
   upscaling = true;
   updateActionButtons();
@@ -875,9 +961,10 @@ async function startNextBatchItem() {
     return;
   }
   const nextPath = batchQueue.shift();
-  selectedVideoPath = nextPath;
+  batchIndexCount += 1;
   const item = state.library.find((x) => x.path === nextPath);
-  setBatchProgress('Batch queue: ' + (batchDoneCount + 1) + '/' + batchTotalCount
+  if (item) selectVideo(item); else selectedVideoPath = nextPath;
+  setBatchProgress('Batch queue: ' + batchIndexCount + '/' + batchTotalCount
     + ' — ' + (item ? item.name : nextPath) + ' Halka mode mein upscale ho rahi hai. Baaki line mein hain, PC lag nahi karega.');
   renderLibrary(); renderBatchControls();
   upscaling = true; updateActionButtons();
@@ -888,9 +975,11 @@ async function startNextBatchItem() {
   }
   const result = await callBridge('startUpscale', null, nextPath, batchMode());
   if (!result) {
+    // Ek video shuru na ho to baaki queue na roko, agli par jao.
     upscaling = false;
-    setBatchProgress('Batch ruk gaya: upscale shuru nahi ho saka. Baaki videos queue mein mehfooz hain.');
-    batchRunning = false; renderBatchControls(); updateActionButtons();
+    setBatchProgress('Ek video shuru nahi ho saki, agli video par ja raha hai…');
+    renderBatchControls(); updateActionButtons();
+    startNextBatchItem();
   }
 }
 function handleBatchItemFinished(success) {
@@ -905,6 +994,7 @@ async function startBatchUpscale() {
   batchQueue = state.library.map((item) => item.path).filter((path) => batchSelected.has(path));
   batchTotalCount = batchQueue.length;
   batchDoneCount = 0;
+  batchIndexCount = 0;
   batchCancelled = false;
   batchRunning = true;
   renderBatchControls();
@@ -913,19 +1003,26 @@ async function startBatchUpscale() {
 async function cancelBatchUpscale() {
   batchCancelled = true;
   batchQueue = [];
-  if (upscaling) await callBridge('cancelUpscale', null);
+  if (upscaling) {
+    const result = await callBridge('cancelUpscale', null);
+    if (!result || !result.ok) upscaling = false;
+    // warna cancelled progress event upscaling band karega
+  }
   batchRunning = false;
-  upscaling = false;
   setBatchProgress('Batch queue rok di gayi. Tayyar videos: ' + batchDoneCount + '/' + batchTotalCount);
   renderBatchControls(); updateActionButtons();
 }
 
 async function cancelUpscale() {
   if (batchRunning) { await cancelBatchUpscale(); return; }
-  await callBridge('cancelUpscale', null);
-  upscaling = false;
-  setUpscaleProgress(0, 'Upscale rok diya gaya');
-  updateActionButtons();
+  const result = await callBridge('cancelUpscale', null);
+  if (!result || !result.ok) {
+    upscaling = false;
+    setUpscaleProgress(0, 'Upscale rok diya gaya');
+    updateActionButtons();
+  }
+  // warna cancelled progress event par upscaling band hoga; tab tak naya
+  // upscale shuru karne se main process mana kar deta tha.
   toast('Upscale rok diya gaya');
 }
 
@@ -1094,6 +1191,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (!p) return;
           if (p.error) {
             upscaling = false;
+            if (els.pauseUpscaleBtn) els.pauseUpscaleBtn.textContent = 'Pause';
             setUpscaleProgress(0, 'Masla aa gaya: ' + p.error);
             updateActionButtons();
             toast('Upscale mein masla: ' + p.error);
@@ -1104,6 +1202,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           else if (p.message) setUpscaleProgress(0, p.message);
           if (p.state === 'cancelled') {
             upscaling = false;
+            if (els.pauseUpscaleBtn) els.pauseUpscaleBtn.textContent = 'Pause';
             setUpscaleProgress(0, p.message || 'Upscale rok diya gaya');
             updateActionButtons();
             if (batchRunning && !batchCancelled) handleBatchItemFinished(false);
@@ -1111,6 +1210,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           }
           if (p.done) {
             upscaling = false;
+            if (els.pauseUpscaleBtn) els.pauseUpscaleBtn.textContent = 'Pause';
             if (p.outputPath) {
               upscaleOutputPath = p.outputPath;
               const target = /_4K(\s|\.|$)/.test(p.outputPath) || upscaleMode.includes('4k') ? '4K' : '2K';
