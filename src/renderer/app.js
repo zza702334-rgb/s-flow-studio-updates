@@ -53,11 +53,29 @@ let state = bridge
   : sampleState();
 let selectedVideoPath = null;
 let upscaleOutputPath = null;
+let upscaleOutputs = { '2K': null, '4K': null };
+let generatingVideo = false;
+const automationApi = (typeof window !== 'undefined' && window.SFlowAutomation) || null;
 let upscaling = false;
 let upscaleMode = 'server-2k';
 let selectedFlowModel = 'veo-3.1-lite';
 try { selectedFlowModel = localStorage.getItem('sflow-model') || selectedFlowModel; } catch (e) {} // 'server' = Server AI (asal plan), 'ai' = PC Real-ESRGAN halka, 'fast' = ffmpeg (AI nahi)
+const modelSettingsApi = (typeof window !== 'undefined' && window.SFlowModelSettings) || null;
+let selectedModelSettings = { aspect: '9:16', duration: 8, resolution: '720p' };
+try {
+  const savedSettings = JSON.parse(localStorage.getItem('sflow-model-settings') || 'null');
+  if (savedSettings && modelSettingsApi) {
+    selectedModelSettings = modelSettingsApi.normalizeSettings(selectedFlowModel, savedSettings);
+  }
+} catch (e) { /* ghalat saved settings par default chalega */ }
 let toastTimer = null;
+let embeddedAccountId = null;
+let batchSelected = new Set();
+let batchQueue = [];
+let batchRunning = false;
+let batchCancelled = false;
+let batchDoneCount = 0;
+let batchTotalCount = 0;
 
 const $ = (id) => document.getElementById(id);
 const els = {};
@@ -144,6 +162,53 @@ function formatCountdownMs(ms) {
   return hours + ' ghante ' + minutes + ' minute';
 }
 
+function formatCountdownHMS(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return pad(hours) + ':' + pad(minutes) + ':' + pad(seconds)
+    + ' (' + hours + ' ghante ' + minutes + ' minute ' + seconds + ' second)';
+}
+function nextMidnightMs(now) {
+  const d = new Date(now || Date.now());
+  d.setHours(24, 0, 0, 0);
+  return d.getTime();
+}
+function accountRefreshTargetMs(acc) {
+  if (acc && acc.expectedRefreshDate) {
+    const parts = String(acc.expectedRefreshDate).split('-').map(Number);
+    if (parts.length === 3 && parts.every((n) => isFinite(n))) {
+      return new Date(parts[0], parts[1] - 1, parts[2]).getTime();
+    }
+  }
+  return nextMidnightMs();
+}
+function renderRefreshCountdowns() {
+  renderTotals();
+  const now = Date.now();
+  // Overall timer: sab se pehle refresh hone wale account ka andaza,
+  // warna aadhi raat tak ka waqt.
+  let target = nextMidnightMs(now);
+  const targets = state.accounts
+    .filter((acc) => acc.expectedRefreshDate)
+    .map((acc) => accountRefreshTargetMs(acc))
+    .filter((t) => t > now);
+  if (targets.length) target = Math.min.apply(null, targets);
+  if (els.refreshCountdown) {
+    els.refreshCountdown.textContent = formatCountdownHMS(target - now);
+  }
+  document.querySelectorAll('[data-refresh-countdown]').forEach((el) => {
+    const acc = state.accounts.find((a) => a.id === el.getAttribute('data-refresh-countdown'));
+    if (!acc) return;
+    el.textContent = acc.expectedRefreshDate
+      ? 'Fresh 50 mein baqi (andaza): ' + formatCountdownHMS(accountRefreshTargetMs(acc) - now)
+      : 'Refresh countdown pehli video ke baad shuru hoga · Aadhi raat tak: '
+        + formatCountdownHMS(nextMidnightMs(now) - now);
+  });
+}
+
 function renderTotals() {
   const totals = state.totals || {
     totalCredits: state.accounts.reduce((sum, a) => sum + (Number(a.credits) || 0), 0),
@@ -226,6 +291,7 @@ function renderAccounts() {
         '<span class="credits-num">' + credits + '</span>' +
       '</div>' +
       '<p class="account-refresh">' + escapeHtml(refreshTextFor(acc)) + '</p>' +
+      '<p class="account-refresh account-countdown" data-refresh-countdown="' + escapeHtml(acc.id) + '"></p>' +
       '<div class="account-actions">' +
         '<button type="button" class="mini-btn" data-act="video">Video banayi &#10003;</button>' +
         '<button type="button" class="mini-btn" data-act="minus">− ' + CREDIT_STEP + ' Credits</button>' +
@@ -266,15 +332,44 @@ function renderLibrary() {
     return;
   }
   items.forEach((item) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
+    const btn = document.createElement('div');
     btn.className = 'library-item' + (item.path === selectedVideoPath ? ' selected' : '');
+    btn.setAttribute('role', 'button'); btn.setAttribute('tabindex', '0');
     const meta = [formatSize(item.size), formatDate(item.modified)].filter(Boolean).join(' · ');
     btn.innerHTML =
+      '<input type="checkbox" class="library-batch-check" aria-label="Batch upscale ke liye select karo">' +
       '<span class="library-play">&#9654;</span>' +
       '<span style="min-width:0"><span class="library-name">' + escapeHtml(item.name || item.path) + '</span>' +
       (meta ? '<br><span class="library-meta">' + escapeHtml(meta) + '</span>' : '') + '</span>';
+    const upWrap = document.createElement('span');
+    upWrap.className = 'library-upscale-wrap';
+    upWrap.innerHTML = '<button type="button" class="btn btn-primary btn-small library-upscale-btn">&#10022; Upscale</button>'
+      + '<span class="library-upscale-options" hidden>'
+      + '<button type="button" class="btn btn-gold btn-small" data-upscale-target="2K">2K</button>'
+      + '<button type="button" class="btn btn-coral btn-small" data-upscale-target="4K">4K</button></span>';
+    upWrap.addEventListener('click', (ev) => ev.stopPropagation());
+    const upBtn = upWrap.querySelector('.library-upscale-btn');
+    const upOptions = upWrap.querySelector('.library-upscale-options');
+    upBtn.addEventListener('click', () => {
+      upOptions.hidden = !upOptions.hidden;
+      upBtn.setAttribute('aria-expanded', upOptions.hidden ? 'false' : 'true');
+    });
+    upWrap.querySelectorAll('[data-upscale-target]').forEach((opt) => {
+      opt.addEventListener('click', () => {
+        selectVideo(item);
+        startUpscaleTarget(opt.getAttribute('data-upscale-target'));
+      });
+    });
+    btn.appendChild(upWrap);
+    const check = btn.querySelector('.library-batch-check');
+    check.checked = batchSelected.has(item.path);
+    check.addEventListener('click', (ev) => ev.stopPropagation());
+    check.addEventListener('change', () => {
+      if (check.checked) batchSelected.add(item.path); else batchSelected.delete(item.path);
+      renderBatchControls();
+    });
     btn.addEventListener('click', () => selectVideo(item));
+    btn.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') selectVideo(item); });
     list.appendChild(btn);
   });
 }
@@ -323,24 +418,84 @@ function renderUpdate(status) {
   els.versionLabel.textContent = state.version ? 'v' + state.version : '';
 }
 
+function saveModelSettings() {
+  try {
+    localStorage.setItem('sflow-model', selectedFlowModel);
+    localStorage.setItem('sflow-model-settings', JSON.stringify(selectedModelSettings));
+  } catch (e) { /* storage band ho to selection is session mein rahegi */ }
+}
+function settingButton(setting, value, label) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'setting-btn';
+  btn.setAttribute('data-setting', setting);
+  btn.setAttribute('data-value', String(value));
+  btn.textContent = label;
+  const active = String(selectedModelSettings[setting]) === String(value);
+  btn.classList.toggle('selected', active);
+  btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  btn.addEventListener('click', () => selectModelSetting(setting, value));
+  return btn;
+}
 function renderModelSelection() {
   document.querySelectorAll('[data-model]').forEach((card) => {
     const active = card.getAttribute('data-model') === selectedFlowModel;
     card.classList.toggle('selected', active);
     card.setAttribute('aria-pressed', active ? 'true' : 'false');
   });
+  if (!modelSettingsApi) return;
+  selectedModelSettings = modelSettingsApi.normalizeSettings(
+    selectedFlowModel, selectedModelSettings);
+  document.querySelectorAll('[data-setting="aspect"]').forEach((btn) => {
+    const active = btn.getAttribute('data-value') === selectedModelSettings.aspect;
+    btn.classList.toggle('selected', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  const cfg = modelSettingsApi.modelConfig(selectedFlowModel);
+  if (els.durationOptions) {
+    els.durationOptions.innerHTML = '';
+    cfg.durations.forEach((seconds) => {
+      els.durationOptions.appendChild(
+        settingButton('duration', seconds, seconds + ' sec'));
+    });
+  }
+  if (els.resolutionOptions) {
+    els.resolutionOptions.innerHTML = '';
+    cfg.resolutions.forEach((resolution) => {
+      els.resolutionOptions.appendChild(
+        settingButton('resolution', resolution, resolution));
+    });
+  }
+  const summary = modelSettingsApi.summaryText(selectedFlowModel, selectedModelSettings);
+  if (els.modelSettingsSummary) els.modelSettingsSummary.textContent = 'Selected: ' + summary;
+  if (els.promptSettingsSummary) els.promptSettingsSummary.textContent = 'Selected: ' + summary;
+}
+function selectModelSetting(setting, value) {
+  selectedModelSettings[setting] = setting === 'duration' ? Number(value) : value;
+  if (modelSettingsApi) {
+    selectedModelSettings = modelSettingsApi.normalizeSettings(
+      selectedFlowModel, selectedModelSettings);
+  }
+  saveModelSettings();
+  renderModelSelection();
 }
 function selectFlowModel(model) {
   selectedFlowModel = model;
-  try { localStorage.setItem('sflow-model', model); } catch (e) {}
+  if (modelSettingsApi) {
+    selectedModelSettings = modelSettingsApi.normalizeSettings(
+      selectedFlowModel, selectedModelSettings);
+  }
+  saveModelSettings();
   renderModelSelection();
   toast(model === 'veo-3.1-lite' ? 'Veo 3.1 Lite select ho gaya' : 'Gemini Omni Flash 1.2 select ho gaya');
 }
 function renderAll() {
-  renderTotals();
   renderAccounts();
+  renderRefreshCountdowns();
   renderLibrary();
   renderModelSelection();
+  renderEmbeddedFlow();
+  renderBatchControls();
   renderUpdate(state.updateStatus);
   updateActionButtons();
 }
@@ -351,10 +506,15 @@ function updateActionButtons() {
   els.cancelUpscaleBtn.disabled = !upscaling;
   if (els.pauseUpscaleBtn) els.pauseUpscaleBtn.disabled = !upscaling;
   els.downloadOriginalBtn.disabled = !hasVideo;
-  els.download2kBtn.disabled = !upscaleOutputPath;
+  els.download2kBtn.disabled = !upscaleOutputs['2K'];
+  if (els.download4kBtn) els.download4kBtn.disabled = !upscaleOutputs['4K'];
+  if (els.generateVideoBtn) els.generateVideoBtn.disabled = generatingVideo || !sel;
+  if (els.upscaleMenuBtn) els.upscaleMenuBtn.disabled = !hasVideo || upscaling;
+  if (els.upscale2kBtn) els.upscale2kBtn.disabled = !hasVideo || upscaling;
+  if (els.upscale4kBtn) els.upscale4kBtn.disabled = !hasVideo || upscaling;
   const sel = selectedAccount();
   els.openFlowBtn.disabled = !sel;
-  els.makeVideoBtn.disabled = !sel;
+  if (els.reloadFlowBtn) els.reloadFlowBtn.disabled = !sel;
   if (els.openModelBtn) els.openModelBtn.disabled = !sel;
 }
 
@@ -416,7 +576,7 @@ async function refreshState() {
 /* ---------- actions ---------- */
 async function selectAccount(id) {
   state.selectedId = id;
-  renderAccounts(); updateActionButtons();
+  renderAccounts(); renderEmbeddedFlow(); updateActionButtons();
   const result = await callBridge('selectAccount', null, id);
   if (result && typeof result === 'object') applyState(result);
   const sel = selectedAccount();
@@ -512,27 +672,119 @@ async function addAccount() {
   toast(name + ' add ho gaya');
 }
 
-async function openFlowForSelected(copyPrompt) {
+async function openFlowForSelected() {
   const sel = selectedAccount();
   if (!sel) { toast('Pehle ek account select karo'); return; }
-  if (copyPrompt) {
-    const prompt = els.promptInput.value.trim();
-    if (!prompt) { toast('Pehle prompt likho, phir Video Banao dabao'); els.promptInput.focus(); return; }
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(prompt);
-        toast('Prompt copy ho gaya — Flow mein paste kar do');
-      }
-    } catch (e) { /* clipboard na mile to bhi Flow kholo */ }
-  }
   const result = await callBridge('openFlow', () => {
-    sel.running = true;
-    toast('Preview mode: asal app mein ' + sel.name + ' ka Flow khulega');
+    toast('Preview mode: asal app mein fallback Chrome khulega');
     return null;
   }, sel.id);
   if (result && typeof result === 'object') applyState(result);
-  else if (bridge) { toast(sel.name + ' ka Flow khul raha hai…'); await refreshState(); }
+  else if (bridge) { toast(sel.name + ' ka Flow bahar Chrome mein khul raha hai (fallback)'); await refreshState(); }
   else renderAll();
+}
+
+function renderEmbeddedFlow() {
+  if (!els.embeddedFlowWrap) return;
+  const sel = selectedAccount();
+  if (!sel) {
+    embeddedAccountId = null;
+    els.embeddedFlowWrap.innerHTML = '<div class="embedded-flow-empty">Pehle left side se ek Gmail account select karo.<br>Usi account ka Google Flow yahin khulega.</div>';
+    if (els.embeddedFlowStatus) els.embeddedFlowStatus.textContent = 'Koi account select nahi hai.';
+    return;
+  }
+  if (embeddedAccountId === sel.id && els.embeddedFlowWrap.firstChild) return;
+  embeddedAccountId = sel.id;
+  els.embeddedFlowWrap.innerHTML = '';
+  if (els.embeddedFlowStatus) {
+    els.embeddedFlowStatus.textContent = sel.name + ' ka Google Flow software ke andar load ho raha hai… Login bhi yahin hoga.';
+  }
+  let view;
+  if (bridge) {
+    view = document.createElement('webview');
+    view.setAttribute('partition', 'persist:sflow-' + String(sel.id).replace(/[^A-Za-z0-9-]/g, ''));
+    view.setAttribute('allowpopups', '');
+    view.setAttribute('webpreferences', 'contextIsolation=yes,nodeIntegration=no,sandbox=yes');
+  } else {
+    view = document.createElement('iframe');
+    view.setAttribute('title', 'Google Flow preview');
+  }
+  view.setAttribute('src', 'https://flow.google.com/?pli=1');
+  view.addEventListener('did-start-loading', () => {
+    if (els.embeddedFlowStatus) els.embeddedFlowStatus.textContent = sel.name + ' ka Flow load ho raha hai…';
+  });
+  view.addEventListener('did-finish-load', () => {
+    if (els.embeddedFlowStatus) els.embeddedFlowStatus.textContent = sel.name + ' ka Flow software ke andar khul gaya hai. Upar prompt likh kar Video Banao dabao, baaki sab khud hoga.';
+  });
+  view.addEventListener('did-fail-load', (ev) => {
+    if (ev && ev.errorCode === -3) return;
+    if (els.embeddedFlowStatus) els.embeddedFlowStatus.textContent = 'Flow andar load nahi ho saka' + (ev && ev.errorDescription ? ': ' + ev.errorDescription : '') + '. Internet check karke Dobara Load dabao, ya fallback Chrome use karo.';
+  });
+  view.addEventListener('page-title-updated', (ev) => {
+    const title = String((ev && ev.title) || '').toLowerCase();
+    if (title.includes('couldn') || title.includes('browser or app may not be secure')) {
+      if (els.embeddedFlowStatus) els.embeddedFlowStatus.textContent = 'Google ne embedded login rok diya hai. Is liye neeche Bahar Chrome Mein Kholo (Fallback) use karo; wahan login alag profile mein mehfooz rahega.';
+    }
+  });
+  els.embeddedFlowWrap.appendChild(view);
+}
+async function generateVideoInsideFlow() {
+  const sel = selectedAccount();
+  if (!sel) { toast('Pehle ek account select karo'); return; }
+  const prompt = els.promptInput ? els.promptInput.value.trim() : '';
+  if (!prompt) { toast('Pehle prompt likho'); if (els.promptInput) els.promptInput.focus(); return; }
+  if (generatingVideo) return;
+  const view = els.embeddedFlowWrap && els.embeddedFlowWrap.firstChild;
+  if (!bridge || !view || typeof view.executeJavaScript !== 'function' || !automationApi) {
+    if (els.generateStatus) els.generateStatus.textContent = 'Preview mode hai: asal app mein settings khud apply hokar video yahin banegi.';
+    return;
+  }
+  generatingVideo = true;
+  updateActionButtons();
+  const summary = modelSettingsApi ? modelSettingsApi.summaryText(selectedFlowModel, selectedModelSettings) : '';
+  if (els.generateStatus) els.generateStatus.textContent = 'Settings khud apply ho rahi hain: ' + summary + ' …';
+  try {
+    const script = automationApi.scriptFor(selectedFlowModel, selectedModelSettings, prompt);
+    const result = await view.executeJavaScript(script, true);
+    if (!result || !result.ok) {
+      if (els.generateStatus) els.generateStatus.textContent = (result && result.error) || 'Video shuru nahi ho saki. Neeche Flow panel dekh kar dobara try karo.';
+      toast('Video shuru nahi hui, wajah upar likhi hai');
+      return;
+    }
+    if (els.generateStatus) els.generateStatus.textContent = 'Video ban rahi hai (' + summary + '). Tayyar hote hi download khud hokar Library mein aa jayegi.';
+    toast('Video banna shuru ho gayi hai');
+    /* Tayyar video ka download khud dabao; file Library mein save hoti hai */
+    view.executeJavaScript(automationApi.downloadScriptFor(result.videosBefore), true)
+      .then(async (dl) => {
+        if (dl && dl.ok) {
+          if (els.generateStatus) els.generateStatus.textContent = 'Video tayyar hai, Library mein aa gayi hai. Ab Upscale dabakar 2K ya 4K chuno.';
+          await refreshState();
+        } else if (els.generateStatus) {
+          els.generateStatus.textContent = (dl && dl.error) || 'Video tayyar honay par download khud nahi ho saka.';
+        }
+      }).catch(() => {});
+  } catch (err) {
+    if (els.generateStatus) els.generateStatus.textContent = 'Automation ruk gayi: ' + (err && err.message ? err.message : err) + '. Video confirm nahi hui, dobara dabane se pehle neeche Flow panel dekh lo.';
+  } finally {
+    generatingVideo = false;
+    updateActionButtons();
+  }
+}
+function reloadEmbeddedFlow() {
+  const view = els.embeddedFlowWrap && els.embeddedFlowWrap.firstChild;
+  if (view && typeof view.reload === 'function') view.reload();
+  else { embeddedAccountId = null; renderEmbeddedFlow(); }
+}
+function renderBatchControls() {
+  const paths = state.library.map((item) => item.path);
+  batchSelected = new Set([...batchSelected].filter((path) => paths.includes(path)));
+  if (els.batchSelectedCount) els.batchSelectedCount.textContent = batchSelected.size + ' select';
+  if (els.batchSelectAll) {
+    els.batchSelectAll.checked = paths.length > 0 && batchSelected.size === paths.length;
+    els.batchSelectAll.indeterminate = batchSelected.size > 0 && batchSelected.size < paths.length;
+  }
+  if (els.batchUpscaleBtn) els.batchUpscaleBtn.disabled = batchRunning || upscaling || batchSelected.size === 0;
+  if (els.batchCancelBtn) els.batchCancelBtn.disabled = !batchRunning;
 }
 
 function selectVideo(item) {
@@ -566,11 +818,21 @@ function setUpscaleProgress(percent, message) {
   els.upscaleProgressText.textContent = (message || '2K upscale ho raha hai…') + ' · ' + Math.round(pct) + '%';
 }
 
+function startUpscaleTarget(target) {
+  /* Upscale -> 2K/4K: jo chuna wahi shuru. Server mode select ho to server,
+     warna PC Halka (lag nahi). Fast mode sirf 2K hai. */
+  if (target === '4K') {
+    upscaleMode = upscaleMode.startsWith('server') ? 'server-4k' : 'pc-halka-4k';
+  } else if (upscaleMode === 'server-4k') upscaleMode = 'server-2k';
+  else if (upscaleMode === 'pc-halka-4k') upscaleMode = 'pc-halka-2k';
+  setUpscaleProgress(0, target + ' upscale shuru ho raha hai…');
+  startUpscale();
+}
 async function startUpscale() {
   if (!selectedVideoPath) { toast('Pehle Library se video chuno'); return; }
   upscaling = true;
   updateActionButtons();
-  setUpscaleProgress(0, '2K upscale shuru ho raha hai…');
+  setUpscaleProgress(0, 'Upscale shuru ho raha hai…');
   if (!bridge || typeof bridge.startUpscale !== 'function') {
     /* preview-only demo progress so the bar can be screenshot-tested */
     let p = 0;
@@ -596,7 +858,70 @@ async function startUpscale() {
   /* warna progress onUpscaleProgress se aayegi */
 }
 
+function batchMode() {
+  return upscaleMode === 'pc-halka-4k' ? 'pc-halka-4k' : 'pc-halka-2k';
+}
+function setBatchProgress(text) {
+  if (els.batchProgressText) els.batchProgressText.textContent = text;
+}
+async function startNextBatchItem() {
+  if (!batchRunning) return;
+  if (batchCancelled || !batchQueue.length) {
+    batchRunning = false;
+    setBatchProgress(batchCancelled
+      ? 'Batch queue rok di gayi. Tayyar videos: ' + batchDoneCount + '/' + batchTotalCount
+      : 'Batch mukammal ho gaya. Tayyar videos: ' + batchDoneCount + '/' + batchTotalCount);
+    renderBatchControls(); updateActionButtons();
+    return;
+  }
+  const nextPath = batchQueue.shift();
+  selectedVideoPath = nextPath;
+  const item = state.library.find((x) => x.path === nextPath);
+  setBatchProgress('Batch queue: ' + (batchDoneCount + 1) + '/' + batchTotalCount
+    + ' — ' + (item ? item.name : nextPath) + ' Halka mode mein upscale ho rahi hai. Baaki line mein hain, PC lag nahi karega.');
+  renderLibrary(); renderBatchControls();
+  upscaling = true; updateActionButtons();
+  setUpscaleProgress(0, 'Batch Halka upscale shuru ho raha hai…');
+  if (!bridge || typeof bridge.startUpscale !== 'function') {
+    setTimeout(() => handleBatchItemFinished(true), 600);
+    return;
+  }
+  const result = await callBridge('startUpscale', null, nextPath, batchMode());
+  if (!result) {
+    upscaling = false;
+    setBatchProgress('Batch ruk gaya: upscale shuru nahi ho saka. Baaki videos queue mein mehfooz hain.');
+    batchRunning = false; renderBatchControls(); updateActionButtons();
+  }
+}
+function handleBatchItemFinished(success) {
+  if (!batchRunning) return;
+  if (success) batchDoneCount += 1;
+  upscaling = false;
+  renderBatchControls(); updateActionButtons();
+  startNextBatchItem();
+}
+async function startBatchUpscale() {
+  if (batchRunning || upscaling || !batchSelected.size) return;
+  batchQueue = state.library.map((item) => item.path).filter((path) => batchSelected.has(path));
+  batchTotalCount = batchQueue.length;
+  batchDoneCount = 0;
+  batchCancelled = false;
+  batchRunning = true;
+  renderBatchControls();
+  await startNextBatchItem();
+}
+async function cancelBatchUpscale() {
+  batchCancelled = true;
+  batchQueue = [];
+  if (upscaling) await callBridge('cancelUpscale', null);
+  batchRunning = false;
+  upscaling = false;
+  setBatchProgress('Batch queue rok di gayi. Tayyar videos: ' + batchDoneCount + '/' + batchTotalCount);
+  renderBatchControls(); updateActionButtons();
+}
+
 async function cancelUpscale() {
+  if (batchRunning) { await cancelBatchUpscale(); return; }
   await callBridge('cancelUpscale', null);
   upscaling = false;
   setUpscaleProgress(0, 'Upscale rok diya gaya');
@@ -616,13 +941,17 @@ async function showInFolder(path, label) {
 /* ---------- init ---------- */
 document.addEventListener('DOMContentLoaded', async () => {
   ['accountList', 'accountCount', 'selectedLabel', 'newAccountName', 'addAccountBtn',
-   'promptInput', 'openFlowBtn', 'makeVideoBtn', 'videoPlayer', 'playerEmpty', 'nowPlaying',
+   'openFlowBtn', 'reloadFlowBtn', 'embeddedFlowWrap', 'embeddedFlowStatus', 'videoPlayer', 'playerEmpty', 'nowPlaying',
    'upscaleBtn', 'cancelUpscaleBtn', 'upscaleProgressWrap', 'upscaleProgressBar',
    'upscaleProgressText', 'downloadOriginalBtn', 'download2kBtn', 'libraryList',
    'importBtn', 'updateStatus', 'updateDot', 'checkUpdateBtn', 'versionLabel', 'toast',
    'modeServer2kBtn', 'modeServer4kBtn', 'modePcHalka2kBtn', 'modePcHalka4kBtn', 'modePcFullBtn', 'modeFastBtn', 'modeHint', 'pauseUpscaleBtn',
    'serverName', 'serverEndpoint', 'serverApiKey', 'saveServerBtn', 'serverSettingsStatus', 'serverList',
-   'totalCredits', 'totalAccounts', 'totalActive', 'appResetNote', 'openModelBtn'
+   'totalCredits', 'totalAccounts', 'totalActive', 'appResetNote', 'refreshCountdown', 'openModelBtn',
+   'durationOptions', 'resolutionOptions', 'modelSettingsSummary', 'promptSettingsSummary',
+   'batchSelectAll', 'batchSelectedCount', 'batchUpscaleBtn', 'batchCancelBtn', 'batchProgressText',
+   'promptInput', 'generateVideoBtn', 'generateStatus', 'upscaleMenuBtn', 'upscaleOptions',
+   'upscale2kBtn', 'upscale4kBtn', 'download4kBtn'
   ].forEach((id) => { els[id] = $(id); });
 
   let savedTheme = 'peach';
@@ -634,12 +963,34 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   els.addAccountBtn.addEventListener('click', addAccount);
   els.newAccountName.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') addAccount(); });
-  els.openFlowBtn.addEventListener('click', () => openFlowForSelected(false));
+  els.openFlowBtn.addEventListener('click', () => openFlowForSelected());
+  if (els.generateVideoBtn) els.generateVideoBtn.addEventListener('click', generateVideoInsideFlow);
+  if (els.upscaleMenuBtn) els.upscaleMenuBtn.addEventListener('click', () => {
+    const open = els.upscaleOptions.hidden;
+    els.upscaleOptions.hidden = !open;
+    els.upscaleMenuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+  if (els.upscale2kBtn) els.upscale2kBtn.addEventListener('click', () => startUpscaleTarget('2K'));
+  if (els.upscale4kBtn) els.upscale4kBtn.addEventListener('click', () => startUpscaleTarget('4K'));
+  if (els.reloadFlowBtn) els.reloadFlowBtn.addEventListener('click', reloadEmbeddedFlow);
   if (els.openModelBtn) {
-    els.openModelBtn.addEventListener('click', () => openFlowForSelected(false));
-  document.querySelectorAll('[data-model]').forEach((card) => card.addEventListener('click', () => selectFlowModel(card.getAttribute('data-model'))));
+    els.openModelBtn.addEventListener('click', () => {
+      const panel = document.querySelector('.embedded-flow-panel');
+      if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      renderEmbeddedFlow();
+    });
   }
-  els.makeVideoBtn.addEventListener('click', () => openFlowForSelected(true));
+  document.querySelectorAll('[data-model]').forEach((card) => card.addEventListener('click', () => selectFlowModel(card.getAttribute('data-model'))));
+  document.querySelectorAll('[data-setting="aspect"]').forEach((btn) => {
+    btn.addEventListener('click', () => selectModelSetting('aspect', btn.getAttribute('data-value')));
+  });
+  if (els.batchSelectAll) els.batchSelectAll.addEventListener('change', () => {
+    batchSelected = els.batchSelectAll.checked
+      ? new Set(state.library.map((item) => item.path)) : new Set();
+    renderLibrary(); renderBatchControls();
+  });
+  if (els.batchUpscaleBtn) els.batchUpscaleBtn.addEventListener('click', startBatchUpscale);
+  if (els.batchCancelBtn) els.batchCancelBtn.addEventListener('click', cancelBatchUpscale);
   els.importBtn.addEventListener('click', importVideo);
   const modeInfo = {
     'server-2k': {
@@ -710,7 +1061,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
   els.downloadOriginalBtn.addEventListener('click', () => showInFolder(selectedVideoPath, 'Original'));
-  els.download2kBtn.addEventListener('click', () => showInFolder(upscaleOutputPath, '2K'));
+  els.download2kBtn.addEventListener('click', () => showInFolder(upscaleOutputs['2K'], '2K'));
+  if (els.download4kBtn) els.download4kBtn.addEventListener('click', () => showInFolder(upscaleOutputs['4K'], '4K'));
   els.checkUpdateBtn.addEventListener('click', async () => {
     renderUpdate({ state: 'checking' });
     const result = await callBridge('checkUpdate', () => {
@@ -745,6 +1097,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             setUpscaleProgress(0, 'Masla aa gaya: ' + p.error);
             updateActionButtons();
             toast('Upscale mein masla: ' + p.error);
+            if (batchRunning) handleBatchItemFinished(false);
             return;
           }
           if (typeof p.percent === 'number') setUpscaleProgress(p.percent, p.message);
@@ -753,16 +1106,24 @@ document.addEventListener('DOMContentLoaded', async () => {
             upscaling = false;
             setUpscaleProgress(0, p.message || 'Upscale rok diya gaya');
             updateActionButtons();
+            if (batchRunning && !batchCancelled) handleBatchItemFinished(false);
             return;
           }
           if (p.done) {
             upscaling = false;
-            if (p.outputPath) upscaleOutputPath = p.outputPath;
-            setUpscaleProgress(100, '2K video tayyar hai! 2K Download dabao.');
+            if (p.outputPath) {
+              upscaleOutputPath = p.outputPath;
+              const target = /_4K(\s|\.|$)/.test(p.outputPath) || upscaleMode.includes('4k') ? '4K' : '2K';
+              upscaleOutputs[target] = p.outputPath;
+              setUpscaleProgress(100, target + ' video tayyar hai! ' + target + ' Download dabao.');
+              toast(target + ' video tayyar hai!');
+            } else {
+              setUpscaleProgress(100, 'Upscale tayyar hai!');
+            }
             updateActionButtons();
-            toast('2K video tayyar hai!');
             await refreshState();
             updateActionButtons();
+            if (batchRunning) handleBatchItemFinished(true);
           } else {
             upscaling = true;
             updateActionButtons();
@@ -776,6 +1137,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   await refreshState();
   /* Countdown taaza rakho; asal app mein green light main process khud
      broadcast karta hai, phir bhi halka sa periodic refresh mehfooz hai. */
-  setInterval(renderTotals, 30000);
+  setInterval(renderRefreshCountdowns, 1000);
   if (bridge) setInterval(() => { refreshState(); }, 15000);
 });

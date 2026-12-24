@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src 'self' file: blob:; style-src 'self'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src 'self' file: blob:; style-src 'self'; script-src 'self'; frame-src https://flow.google.com https://accounts.google.com https://*.google.com">
 <title>S Flow Studio</title>
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -98,6 +98,11 @@
       </div>
       <p class="refresh-note"><b>Credits refresh:</b> pehli video banane ke agle din fresh 50 milte hain; bache hue credits agle din nahi jate.</p>
       <p id="appResetNote" class="refresh-note refresh-app"></p>
+      <div class="refresh-timer" aria-label="Credits refresh countdown">
+        <span class="refresh-timer-label">Credits refresh mein baqi waqt (andaza)</span>
+        <span id="refreshCountdown" class="refresh-countdown">--:--:--</span>
+        <span class="refresh-timer-note">Pehli video ke agle din fresh 50 ka andaza hai</span>
+      </div>
     </div>
     <div class="add-row">
       <input id="newAccountName" type="text" placeholder="Naye account ka naam likho" maxlength="60">
@@ -126,23 +131,48 @@
           <p class="model-meta">10 second tak &middot; free accounts par</p>
         </button>
       </div>
-      <p class="panel-hint">Yahan model select karo, phir Flow mein wahi model choose karna — asal model select Flow ke andar hota hai. Software selected account khol kar wahi original model deta hai jo Google Flow mein chal raha hai. Credits ki ye qeemat Google Flow ki maujooda hai, Google badal bhi sakta hai.</p>
-      <div class="btn-row">
-        <button type="button" id="openModelBtn" class="btn btn-primary">&#9654; Flow mein model kholo</button>
+      <div class="model-settings" aria-label="Model settings">
+        <div class="setting-group">
+          <span class="setting-label">Size (Aspect Ratio)</span>
+          <div class="setting-options" role="group" aria-label="Aspect ratio chuno">
+            <button type="button" class="setting-btn" data-setting="aspect" data-value="9:16" aria-pressed="false">9:16 <small>Vertical</small></button>
+            <button type="button" class="setting-btn" data-setting="aspect" data-value="16:9" aria-pressed="false">16:9 <small>Horizontal</small></button>
+          </div>
+          <span class="setting-note">1:1 Flow mein nahi hai</span>
+        </div>
+        <div class="setting-group">
+          <span class="setting-label">Duration (Waqt)</span>
+          <div id="durationOptions" class="setting-options" role="group" aria-label="Duration chuno"></div>
+        </div>
+        <div class="setting-group">
+          <span class="setting-label">Resolution (Quality)</span>
+          <div id="resolutionOptions" class="setting-options" role="group" aria-label="Resolution chuno"></div>
+        </div>
       </div>
+      <p id="modelSettingsSummary" class="settings-summary" role="status"></p>
+      <p class="panel-hint">Yahan select karo, baaki sab khud hoga: model, size, duration aur quality Flow ke andar khud apply hongi. Tumhein Flow mein kuch select nahi karna. Credits ki qeemat Google badal bhi sakta hai.</p>
     </section>
 
-    <section class="panel prompt-panel" aria-label="Prompt aur video">
+    <section class="panel embedded-flow-panel" aria-label="Software ke andar Google Flow">
       <div class="panel-head">
-        <h3><span class="head-num">2</span> Prompt likho, <span class="head-num">3</span> Video banao</h3>
+        <h3><span class="head-num">2</span> Prompt likho, <span class="head-num">3</span> Video yahin banao</h3>
         <span id="selectedLabel" class="pill pill-gold"></span>
       </div>
-      <textarea id="promptInput" rows="4" placeholder="Yahan apna video prompt likho&hellip; masalan: A golden phoenix flying over a sunset city, cinematic, smooth camera move"></textarea>
-      <div class="btn-row">
-        <button type="button" id="openFlowBtn" class="btn btn-primary btn-big">&#9654; Open Flow</button>
-        <button type="button" id="makeVideoBtn" class="btn btn-coral btn-big">Video Banao (Prompt Copy + Flow Kholo)</button>
+      <p id="promptSettingsSummary" class="settings-summary prompt-settings-summary" role="status"></p>
+      <label class="prompt-label" for="promptInput">Prompt likho</label>
+      <textarea id="promptInput" placeholder="Video ka prompt yahan likho… masalan: ek billi bagh mein khel rahi hai, subah ki roshni"></textarea>
+      <div class="btn-row generate-row">
+        <button type="button" id="generateVideoBtn" class="btn btn-primary btn-big">&#10022; Video Banao</button>
+        <span class="generate-note">Settings, prompt aur Generate — sab khud hoga. Flow mein kuch select nahi karna.</span>
       </div>
-      <p class="panel-hint">Flow selected account mein khulega. Video ban jaye to download karke neeche Library mein import karo.</p>
+      <p id="generateStatus" class="generate-status" role="status"></p>
+      <p id="embeddedFlowStatus" class="embedded-flow-status" role="status">Account select karo, usi account ka Google Flow yahin khulega.</p>
+      <div id="embeddedFlowWrap" class="embedded-flow-wrap"></div>
+      <div class="btn-row">
+        <button type="button" id="reloadFlowBtn" class="btn btn-ghost">Flow Dobara Load Karo</button>
+        <button type="button" id="openFlowBtn" class="btn btn-ghost">Bahar Chrome Mein Kholo (Fallback)</button>
+      </div>
+      <p class="panel-hint">Har account ka login alag mehfooz rehta hai. Google kabhi embedded login rok de to wajah yahan saaf likhi aayegi; tab sirf fallback ke tor par bahar Chrome use karo. Video download karne par file khud Library mein aa jayegi.</p>
     </section>
 
 
@@ -158,6 +188,14 @@
           <span class="player-empty-play">&#9654;</span>
           <p>Library se video chuno, yahan chalega.</p>
         </div>
+      </div>
+      <div class="upscale-flow">
+        <button type="button" id="upscaleMenuBtn" class="btn btn-primary btn-big" aria-expanded="false">&#10022; Upscale</button>
+        <div id="upscaleOptions" class="upscale-options" hidden>
+          <button type="button" id="upscale2kBtn" class="btn btn-gold btn-big">2K Upscale</button>
+          <button type="button" id="upscale4kBtn" class="btn btn-coral btn-big">4K Upscale</button>
+        </div>
+        <span class="generate-note">Upscale dabao, phir apni marzi se 2K ya 4K chuno.</span>
       </div>
       <div class="btn-row mode-row" role="group" aria-label="Upscale mode chuno">
         <button type="button" id="modeServer2kBtn" class="btn btn-primary mode-btn active">&#10022; Server AI 2K</button>
@@ -189,6 +227,7 @@
       <div class="btn-row">
         <button type="button" id="downloadOriginalBtn" class="btn btn-coral">&#8681; Original Download</button>
         <button type="button" id="download2kBtn" class="btn btn-gold" disabled>&#8681; 2K Download</button>
+        <button type="button" id="download4kBtn" class="btn btn-coral" disabled>&#8681; 4K Download</button>
       </div>
       <p class="panel-hint">Download button dabane se file wala folder khul jayega &mdash; wahan se file le lo.</p>
     </section>
@@ -198,6 +237,13 @@
         <h3>Meri Library</h3>
         <button type="button" id="importBtn" class="btn btn-primary btn-small">+ Video Import Karo</button>
       </div>
+      <div class="batch-controls">
+        <label class="batch-select-all"><input type="checkbox" id="batchSelectAll"> Sab videos select karo</label>
+        <span id="batchSelectedCount" class="pill">0 select</span>
+        <button type="button" id="batchUpscaleBtn" class="btn btn-primary btn-small" disabled>Batch Upscale Queue Chalao</button>
+        <button type="button" id="batchCancelBtn" class="btn btn-ghost btn-small" disabled>Queue Roko</button>
+      </div>
+      <p id="batchProgressText" class="batch-progress" role="status">Batch mein videos ek ek karke Halka mode mein upscale hongi, PC lag nahi karega.</p>
       <div id="libraryList" class="library-list"></div>
     </section>
   </section>
@@ -206,6 +252,8 @@
 <p id="toast" class="toast" role="status" aria-live="polite"></p>
 <footer class="footer">S Flow Studio &middot; Account select karo &rarr; Prompt likho &rarr; Video banao &rarr; 2K Upscale karo</footer>
 
+<script src="../core/modelSettings.js"></script>
+<script src="../core/flowAutomation.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
