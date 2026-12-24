@@ -22,7 +22,7 @@ test('chooseAiScale: 2K target tak pohanchne wala scale', () => {
   assert.equal(upscale.chooseAiScale(854, 480), 3);
   assert.equal(upscale.chooseAiScale(640, 360), 4);
   assert.equal(upscale.chooseAiScale(2560, 1440), 2);
-  assert.equal(upscale.chooseAiScale(720, 1280), 4); // vertical: width 2560/720 = 3.55
+  assert.equal(upscale.chooseAiScale(720, 1280), 2); // vertical 2K = 1440x2560, scale 2 kaafi
   assert.equal(upscale.chooseAiScale(null, null), 4);
 });
 
