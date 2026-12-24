@@ -259,10 +259,10 @@ test('0.1.2: NSIS installer purani app band honay ka intezar karta hai', () => {
   assert.match(nsh, /Sleep 2000/);
   assert.ok(!/taskkill/i.test(nsh.replace(/;.*$/gm, '')));
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.1.3');
+  assert.equal(pkg.version, '0.1.4');
   // Accounts/userData uninstall par delete nahi hota.
   assert.equal(pkg.build.nsis.deleteAppDataOnUninstall, false);
-  assert.equal(version.CURRENT_VERSION, '0.1.3');
+  assert.equal(version.CURRENT_VERSION, '0.1.4');
 });
 
 test('0.1.3: NSIS purani folder khud retry-clean karta hai, uninstall fail par bhi aage badhta hai', () => {
@@ -283,4 +283,134 @@ test('0.1.3: NSIS purani folder khud retry-clean karta hai, uninstall fail par b
   // Kill kabhi nahi, userData kabhi nahi
   assert.ok(!/taskkill|Stop-Process/i.test(nsh.replace(/;.*$/gm, '')));
   assert.ok(!/Roaming|APPDATA.*RMDir|RMDir.*APPDATA/i.test(nsh.replace(/;.*$/gm, '')));
+});
+
+function streamResponse(chunks, { status = 200, headers = {} } = {}) {
+  let i = 0;
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (name) => headers[name.toLowerCase()] ?? null },
+    body: {
+      getReader: () => ({
+        read: async () => (i < chunks.length
+          ? { done: false, value: chunks[i++] }
+          : { done: true, value: undefined }),
+      }),
+    },
+  };
+}
+
+test('0.1.4: download stream disk .part mein, memory concat nahi, rename hota hai', async () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'core', 'updater.js'), 'utf8');
+  assert.ok(!src.includes('Buffer.concat'), 'poori file memory mein jama nahi honi chahiye');
+  const dir = tmpDir();
+  const dest = path.join(dir, 'S-Flow-Studio-Setup-0.1.4.exe');
+  const data = Buffer.from('a'.repeat(5000));
+  const result = await updater.downloadFile({
+    url: 'https://example.com/setup.exe', destPath: dest, expectedSize: data.length,
+    fetchImpl: async () => streamResponse([data.subarray(0, 2000), data.subarray(2000)],
+      { headers: { 'content-length': String(data.length) } }),
+    sleepImpl: async () => {},
+  });
+  assert.equal(result.destPath, dest);
+  assert.equal(fs.readFileSync(dest).length, data.length);
+  assert.equal(fs.existsSync(`${dest}.part`), false);
+});
+
+test('0.1.4: connection toote to Range se resume, dobara shuru se nahi', async () => {
+  const dir = tmpDir();
+  const dest = path.join(dir, 'S-Flow-Studio-Setup-0.1.4.exe');
+  const data = Buffer.from('b'.repeat(10000));
+  const seenRanges = [];
+  let call = 0;
+  const fetchImpl = async (url, opts) => {
+    call += 1;
+    seenRanges.push(opts && opts.headers && opts.headers.range);
+    if (call === 1) {
+      // 4000 bytes ke baad connection toot gaya
+      let sent = false;
+      return {
+        ok: true, status: 200,
+        headers: { get: () => String(data.length) },
+        body: { getReader: () => ({ read: async () => {
+          if (!sent) { sent = true; return { done: false, value: data.subarray(0, 4000) }; }
+          const err = new Error('socket hang up'); err.code = 'ECONNRESET'; throw err;
+        } }) },
+      };
+    }
+    return streamResponse([data.subarray(4000)], {
+      status: 206,
+      headers: { 'content-length': '6000', 'content-range': 'bytes 4000-9999/10000' },
+    });
+  };
+  const result = await updater.downloadFile({
+    url: 'https://example.com/setup.exe', destPath: dest, expectedSize: data.length,
+    fetchImpl, sleepImpl: async () => {},
+  });
+  assert.equal(call, 2);
+  assert.equal(seenRanges[1], 'bytes=4000-');
+  assert.equal(fs.readFileSync(dest).equals(data), true);
+  assert.equal(result.bytesDone, data.length);
+});
+
+test('0.1.4: server Range na mane (200) to saaf shuru se, file kharab nahi', async () => {
+  const dir = tmpDir();
+  const dest = path.join(dir, 'setup.exe');
+  fs.writeFileSync(`${dest}.part`, Buffer.from('purana-kachra'));
+  const data = Buffer.from('c'.repeat(3000));
+  await updater.downloadFile({
+    url: 'https://example.com/setup.exe', destPath: dest, expectedSize: data.length,
+    fetchImpl: async () => streamResponse([data], { headers: { 'content-length': '3000' } }),
+    sleepImpl: async () => {},
+  });
+  assert.equal(fs.readFileSync(dest).equals(data), true);
+});
+
+test('0.1.4: download fail par asal wajah screen message mein, .part mehfooz', async () => {
+  const dir = tmpDir();
+  const result = await updater.downloadAndInstallUpdate({
+    download: { url: 'https://example.com/setup.exe', fileName: 'setup.exe', size: 10000, sha512: null },
+    version: '0.1.4', destDir: dir,
+    fetchImpl: async () => { const e = new Error('getaddrinfo ENOTFOUND example.com'); e.code = 'ENOTFOUND'; throw e; },
+    spawnImpl: () => { throw new Error('spawn nahi hona chahiye'); },
+  });
+  assert.equal(result.state, 'error');
+  assert.match(result.message, /Asal wajah:/);
+  assert.match(result.message, /ENOTFOUND/);
+  assert.ok(!/^Update download nahi ho saka\. Internet check/.test(result.message));
+});
+
+test('0.1.4: purani adhoori .part saaf, maujooda wali resume ke liye rehti hai', () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'S-Flow-Studio-Setup-0.1.2.exe.part'), 'x');
+  fs.writeFileSync(path.join(dir, 'S-Flow-Studio-Setup-0.1.4.exe.part'), 'y');
+  fs.writeFileSync(path.join(dir, 'accounts.json'), '{}');
+  const removed = updater.cleanupStalePartials(dir, path.join(dir, 'S-Flow-Studio-Setup-0.1.4.exe.part'));
+  assert.equal(removed, 1);
+  assert.equal(fs.existsSync(path.join(dir, 'S-Flow-Studio-Setup-0.1.4.exe.part')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'accounts.json')), true);
+});
+
+test('0.1.4: pehle se sahi download maujood ho to dobara download nahi', async () => {
+  const dir = tmpDir();
+  const data = Buffer.from('tayyar installer');
+  fs.writeFileSync(path.join(dir, 'setup.exe'), data);
+  const sha512 = crypto.createHash('sha512').update(data).digest('base64');
+  let fetched = false;
+  const result = await updater.downloadAndInstallUpdate({
+    download: { url: 'https://example.com/setup.exe', fileName: 'setup.exe', size: data.length, sha512 },
+    version: '0.1.4', destDir: dir,
+    fetchImpl: async () => { fetched = true; throw new Error('fetch nahi hona chahiye'); },
+    spawnImpl: () => ({ unref() {} }),
+  });
+  assert.equal(fetched, false);
+  assert.equal(result.state, 'installing');
+});
+
+test('0.1.4: wajah ki pehchan — disk, lock, network alag alag', () => {
+  const mk = (code, msg) => { const e = new Error(msg); e.code = code; return e; };
+  assert.match(updater.describeDownloadError(mk('ENOSPC', 'no space')), /jagah khatam/);
+  assert.match(updater.describeDownloadError(mk('EBUSY', 'resource busy')), /antivirus/);
+  assert.match(updater.describeDownloadError(mk('ECONNRESET', 'reset')), /toot gaya/);
 });
