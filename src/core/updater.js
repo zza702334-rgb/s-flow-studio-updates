@@ -251,13 +251,47 @@ async function downloadFile({ url, destPath, fetchImpl = globalThis.fetch, onPro
   return { destPath, bytesDone, bytesTotal };
 }
 
-/** Installer silent (/S) detached launch. taskkill kabhi nahi. */
-function launchInstaller(installerPath, spawnImpl = spawn) {
-  const child = spawnImpl(installerPath, ['/S'], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  });
+/**
+ * Windows par installer seedha nahi chalaya jata. Ek chhota detached
+ * PowerShell helper pehle is app ke PID ke band honay ka intezar karta hai
+ * (zyada se zyada 120 second), phir 2 second ruk kar installer silent (/S)
+ * chalata hai. Wajah: installer agar app khuli honay par purani files
+ * uninstall karne lage to locked exe/dll par
+ * "Failed to uninstall old application files ... : 2" aa jata hai.
+ * Helper app ko band nahi karta, taskkill kabhi nahi; timeout ho jaye to
+ * installer chalaye baghair ruk jata hai taake aadha install na ho.
+ * Accounts/userData ko ye bilkul nahi chhoota.
+ */
+function buildInstallHelperArgs(installerPath, pid) {
+  const safePath = String(installerPath).replace(/'/g, "''");
+  const safePid = Math.max(1, Math.trunc(Number(pid) || process.pid));
+  const script = [
+    `$deadline = (Get-Date).AddSeconds(120)`,
+    `while ((Get-Process -Id ${safePid} -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }`,
+    `if (Get-Process -Id ${safePid} -ErrorAction SilentlyContinue) { exit 2 }`,
+    `Start-Sleep -Seconds 2`,
+    `Start-Process -FilePath '${safePath}' -ArgumentList '/S'`,
+  ].join('; ');
+  return ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script];
+}
+
+/** Installer launch: Windows par wait-helper ke through, warna seedha /S. */
+function launchInstaller(installerPath, spawnImpl = spawn, {
+  pid = process.pid,
+  platform = process.platform,
+} = {}) {
+  const isWindows = platform === 'win32';
+  const child = isWindows
+    ? spawnImpl('powershell.exe', buildInstallHelperArgs(installerPath, pid), {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    })
+    : spawnImpl(installerPath, ['/S'], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
   if (child && typeof child.unref === 'function') child.unref();
   return child;
 }
@@ -275,6 +309,8 @@ async function downloadAndInstallUpdate({
   onProgress,
   spawnImpl = spawn,
   launch = true,
+  pid = process.pid,
+  platform = process.platform,
 } = {}) {
   if (!download || !download.url) {
     return {
@@ -329,7 +365,7 @@ async function downloadAndInstallUpdate({
 
   if (launch) {
     try {
-      launchInstaller(destPath, spawnImpl);
+      launchInstaller(destPath, spawnImpl, { pid, platform });
     } catch (_) {
       return {
         state: 'error',
@@ -361,6 +397,7 @@ module.exports = {
   checkForUpdate,
   nextRetryDelayMs,
   downloadFile,
+  buildInstallHelperArgs,
   launchInstaller,
   downloadAndInstallUpdate,
 };
