@@ -1,0 +1,180 @@
+name: S Flow Studio Release
+
+# Manual run (Actions tab -> Run workflow) ya vX.Y.Z tag push par chalta hai.
+# Version hamesha package.json se aata hai; tag us se match na kare to build ruk jata hai.
+"on":
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: s-flow-studio-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Version package.json se lo
+        id: version
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $version = $pkg.version
+          if (-not $version) { throw "package.json mein version nahi mila" }
+          if ($env:GITHUB_REF -like "refs/tags/*") {
+            $tag = $env:GITHUB_REF -replace "^refs/tags/", ""
+            if ($tag -ne "v$version") {
+              throw "Tag $tag package.json version v$version se match nahi karta"
+            }
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+          "installer=S-Flow-Studio-Setup-$version.exe" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $version"
+
+      - name: Logo aur icon base64 se exact wapas banao
+        shell: pwsh
+        run: |
+          # Source push text-only hai, is liye binary logo/icon ci-assets/*.b64
+          # mein hain. Decode karke SHA-256 se verify karte hain ke exact
+          # approved files hi banein, koi change na ho.
+          $assets = @(
+            @{ B64 = "ci-assets/logo-spectacular.webp.b64"; Out = "assets/logo-spectacular.webp"; Sha256 = "c77d45ac3b6b1e7cdf67c91c53bd2f08914bc952d76a52d06dee81ae12eee46c" },
+            @{ B64 = "ci-assets/icon.ico.b64";              Out = "build/icon.ico";                Sha256 = "bc0751d8f8a36046376a6c35118eb1d7c016647408eb562d9823e033dab4a1e9" },
+            @{ B64 = "ci-assets/icon.png.b64";              Out = "build/icon.png";                Sha256 = "3057520dc74fe5e823056f0dbdad762e990c4e1cd3a0ae0c63c20cc09148aece" }
+          )
+          foreach ($a in $assets) {
+            $dir = Split-Path $a.Out -Parent
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $bytes = [Convert]::FromBase64String((Get-Content $a.B64 -Raw))
+            [IO.File]::WriteAllBytes((Join-Path $PWD $a.Out), $bytes)
+            $hash = (Get-FileHash $a.Out -Algorithm SHA256).Hash.ToLower()
+            if ($hash -ne $a.Sha256) { throw "$($a.Out) hash match nahi: $hash" }
+            Write-Host "$($a.Out) OK ($($bytes.Length) bytes)"
+          }
+
+      - name: Dependencies install karo
+        run: npm ci
+
+      - name: Official ffmpeg 9.1 essentials download + verify
+        shell: pwsh
+        run: |
+          # gyan.dev official pinned build (packaging-notes.md mein verified).
+          $url = "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip"
+          $zipSha256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+          $exeSha256 = "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07"
+          Invoke-WebRequest -Uri $url -OutFile ffmpeg.zip
+          $hash = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $zipSha256) { throw "ffmpeg zip hash match nahi: $hash" }
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-extract -Force
+          $exe = Get-ChildItem ffmpeg-extract -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $exe) { throw "ffmpeg.exe zip mein nahi mila" }
+          New-Item -ItemType Directory -Force -Path resources/ffmpeg | Out-Null
+          Copy-Item $exe.FullName resources/ffmpeg/ffmpeg.exe -Force
+          foreach ($name in @("LICENSE", "README.txt")) {
+            $f = Get-ChildItem ffmpeg-extract -Recurse -Filter $name | Select-Object -First 1
+            if ($f) { Copy-Item $f.FullName "resources/ffmpeg/$name" -Force }
+          }
+          $exeHash = (Get-FileHash resources/ffmpeg/ffmpeg.exe -Algorithm SHA256).Hash.ToLower()
+          if ($exeHash -ne $exeSha256) { throw "ffmpeg.exe hash match nahi: $exeHash" }
+          & resources/ffmpeg/ffmpeg.exe -hide_banner -version | Select-Object -First 1
+          $encoders = & resources/ffmpeg/ffmpeg.exe -hide_banner -encoders
+          if (-not ($encoders -match "libx264")) { throw "ffmpeg mein libx264 encoder nahi hai" }
+          Write-Host "ffmpeg 9.1 OK, libx264 maujood hai"
+
+      - name: Official Real-ESRGAN ncnn-vulkan v0.2.5.0 download + verify
+        shell: pwsh
+        run: |
+          # xinntao official GitHub release (packaging-notes.md mein verified).
+          $url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip"
+          $zipSha256 = "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d"
+          Invoke-WebRequest -Uri $url -OutFile realesrgan.zip
+          $hash = (Get-FileHash realesrgan.zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $zipSha256) { throw "Real-ESRGAN zip hash match nahi: $hash" }
+          Expand-Archive realesrgan.zip -DestinationPath realesrgan-extract -Force
+          New-Item -ItemType Directory -Force -Path resources/realesrgan/models | Out-Null
+          $files = @(
+            @{ Name = "realesrgan-ncnn-vulkan.exe";      Dest = "resources/realesrgan/realesrgan-ncnn-vulkan.exe";      Sha256 = "07e49f7cbb4ede01ae4dd4c399d3a7e5846e3d2085c3128eff881e55cb7b1a0c" },
+            @{ Name = "vcomp140.dll";                    Dest = "resources/realesrgan/vcomp140.dll";                    Sha256 = "8f72ef2e483465444b2059fc6744d6cb22cd8d8a27f6fa56befd2a42dcd0f78b" },
+            @{ Name = "realesrgan-x4plus.bin";           Dest = "resources/realesrgan/models/realesrgan-x4plus.bin";   Sha256 = "713ee713b0353afaa27976f0563a64a5043bd70b9bd8936c2e26e25ebcdbcddf" },
+            @{ Name = "realesrgan-x4plus.param";         Dest = "resources/realesrgan/models/realesrgan-x4plus.param"; Sha256 = "35330ececcea33b6c397a72548e788d5d53becee4734c50b7fada36e89f10a86" }
+          )
+          foreach ($item in $files) {
+            $f = Get-ChildItem realesrgan-extract -Recurse -Filter $item.Name | Select-Object -First 1
+            if (-not $f) { throw "$($item.Name) zip mein nahi mila" }
+            Copy-Item $f.FullName $item.Dest -Force
+            $h = (Get-FileHash $item.Dest -Algorithm SHA256).Hash.ToLower()
+            if ($h -ne $item.Sha256) { throw "$($item.Name) hash match nahi: $h" }
+            Write-Host "$($item.Name) OK"
+          }
+          $readme = Get-ChildItem realesrgan-extract -Recurse -Filter README_windows.md | Select-Object -First 1
+          if ($readme) { Copy-Item $readme.FullName resources/realesrgan/README_windows.md -Force }
+          if (-not (Test-Path resources/realesrgan/LICENSE)) { throw "resources/realesrgan/LICENSE repo mein nahi hai" }
+          if (-not (Test-Path resources/ffmpeg/LICENSE)) { throw "resources/ffmpeg/LICENSE nahi hai" }
+
+      - name: Tests chalao
+        run: npm test
+
+      - name: Windows installer banao
+        run: npm run dist
+
+      - name: Installer verify + hashes
+        id: installer
+        shell: pwsh
+        run: |
+          $name = "${{ steps.version.outputs.installer }}"
+          $path = "dist/$name"
+          if (-not (Test-Path $path)) { throw "Installer nahi bana: $path" }
+          $size = (Get-Item $path).Length
+          $sha256 = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower()
+          $sha512Bytes = [Security.Cryptography.SHA512]::Create().ComputeHash([IO.File]::ReadAllBytes((Join-Path $PWD $path)))
+          $sha512 = [Convert]::ToBase64String($sha512Bytes)
+          "size=$size" >> $env:GITHUB_OUTPUT
+          "sha256=$sha256" >> $env:GITHUB_OUTPUT
+          "sha512=$sha512" >> $env:GITHUB_OUTPUT
+          @"
+          S Flow Studio ${{ steps.version.outputs.version }}
+
+          - Har account alag profile, credits alag, manual account select
+          - Dono Flow model pehli screen par: Veo 3.1 Lite, Gemini Omni Flash 1.2
+          - Connect account par green light, kul accounts + kul credits, refresh time
+          - PC AI Halka 2K/4K upscale (Real-ESRGAN) + Fast 2K (ffmpeg)
+
+          Installer size: $size bytes
+          SHA-256: $sha256
+          SHA-512 (base64): $sha512
+          "@ | Set-Content release-notes.md -Encoding utf8
+          Write-Host "Installer: $name, $size bytes"
+          Write-Host "SHA-256: $sha256"
+          Write-Host "SHA-512 base64: $sha512"
+          "### S Flow Studio ${{ steps.version.outputs.version }} installer" >> $env:GITHUB_STEP_SUMMARY
+          "- File: $name" >> $env:GITHUB_STEP_SUMMARY
+          "- Size: $size bytes" >> $env:GITHUB_STEP_SUMMARY
+          "- SHA-256: $sha256" >> $env:GITHUB_STEP_SUMMARY
+          "- SHA-512 (base64): $sha512" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: GitHub Release publish karo
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: S Flow Studio ${{ steps.version.outputs.version }}
+          body_path: release-notes.md
+          draft: false
+          make_latest: true
+          fail_on_unmatched_files: true
+          files: dist/${{ steps.version.outputs.installer }}
