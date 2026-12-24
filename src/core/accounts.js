@@ -56,7 +56,7 @@ function nextDefaultName(accounts) {
 function createAccount(existing = [], opts = {}) {
   const now = opts.now instanceof Date ? opts.now : new Date();
   const name = typeof opts.name === 'string' && opts.name.trim()
-    ? opts.name.trim()
+    ? opts.name.trim().slice(0, 60)
     : nextDefaultName(existing);
   return {
     id: opts.id || newId(),
@@ -116,7 +116,11 @@ function adjustCredits(accounts, id, delta, opts = {}) {
   return accounts.map((a) => {
     if (a.id !== id) return a;
     const next = { ...a, credits: clampCredits(a.credits + step) };
-    if (step < 0) next.lastCreditUseDate = localDateString(now);
+    // Use tabhi mark karo jab credits asal mein ghate hon (0 par minus
+    // dabane se refresh ka andaza ghalat nahi hona chahiye).
+    if (step < 0 && next.credits < clampCredits(a.credits)) {
+      next.lastCreditUseDate = localDateString(now);
+    }
     return next;
   });
 }
@@ -198,7 +202,9 @@ function applyDailyReset(accounts, today = localDateString()) {
   const next = (accounts || []).map((a) => {
     if (a.lastResetDate !== today) {
       changed = true;
-      return { ...a, credits: DAILY_CREDITS, lastResetDate: today };
+      // Fresh 50 se kam ho to 50 kar do; 50 se zyada (paid/manual) kabhi
+      // daily reset se kam nahi karna.
+      return { ...a, credits: Math.max(clampCredits(a.credits), DAILY_CREDITS), lastResetDate: today };
     }
     return a;
   });
@@ -208,8 +214,11 @@ function applyDailyReset(accounts, today = localDateString()) {
 /** Disk se aayi hui raw entry ko saaf/safe account banata hai, ya null. */
 function sanitizeAccount(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  if (typeof raw.id !== 'string' || !raw.id.trim()) return null;
-  const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'Account';
+  // Id sirf mehfooz haroof mein ho: profile folder aur embedded partition
+  // isi id se bante hain, 'a/b' aur 'ab' takra kar account mix kar sakte hain.
+  if (typeof raw.id !== 'string' || !/^[A-Za-z0-9-]+$/.test(raw.id)) return null;
+  const name = typeof raw.name === 'string' && raw.name.trim()
+    ? raw.name.trim().slice(0, 60) : 'Account';
   const lastResetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(raw.lastResetDate || ''))
     ? raw.lastResetDate
     : localDateString();
@@ -264,7 +273,9 @@ function loadAccounts(filePath, fsImpl = fs) {
     return accounts;
   } catch (err) {
     try {
-      fsImpl.copyFileSync(filePath, `${filePath}.bak`);
+      const bakPath = fsImpl.existsSync && fsImpl.existsSync(`${filePath}.bak`)
+        ? `${filePath}.bak-${Date.now()}` : `${filePath}.bak`;
+      fsImpl.copyFileSync(filePath, bakPath);
     } catch (_) { /* backup na ban sake to bhi app chalti rahe */ }
     return [];
   }

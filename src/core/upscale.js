@@ -47,13 +47,15 @@ function buildFilterChain() {
   ].join(',');
 }
 
-function buildUpscaleArgs({ input, output }) {
+function buildUpscaleArgs({ input, output, width = null, height = null }) {
   if (!input || !output) throw new Error('Upscale ke liye input aur output dono chahiyein.');
   return [
     '-hide_banner',
     '-y',
     '-i', input,
-    '-vf', buildFilterChain(),
+    '-filter_complex', buildPadFilter('2K', width, height),
+    '-map', '[vout]',
+    '-map', '0:a?',
     '-c:v', 'libx264',
     '-preset', 'medium',
     '-crf', '17',
@@ -70,7 +72,7 @@ function outputPathFor(inputPath, suffix = '_2K') {
   const dir = path.dirname(inputPath);
   const ext = path.extname(inputPath);
   const base = path.basename(inputPath, ext);
-  const cleanBase = (base.endsWith('_2K') || base.endsWith('_4K')) ? base : `${base}${suffix}`;
+  const cleanBase = `${base.replace(/_(2K|4K)$/, '')}${suffix}`;
   return path.join(dir, `${cleanBase}.mp4`);
 }
 
@@ -84,7 +86,8 @@ function uniqueOutputPath(inputPath, existsSync = fs.existsSync, suffix = '_2K')
     const candidate = path.join(dir, `${base} (${n}).mp4`);
     if (!existsSync(candidate)) return candidate;
   }
-  return first;
+  // 999 naam bhar jayein to bhi maujooda file overwrite kabhi nahi.
+  return path.join(dir, `${base} (${Date.now()}).mp4`);
 }
 
 /** ffmpeg stderr ki "Duration: 00:01:23.45" line se seconds. */
@@ -195,8 +198,16 @@ function chunkFrames(frames, chunkSize) {
 const TARGETS = { '2K': [2560, 1440], '4K': [3840, 2160] };
 
 /** Exact 2K/4K blurred-pad filter: crop nahi, kaale kinare nahi. */
-function buildPadFilter(target = '2K') {
-  const [w, h] = TARGETS[target] || TARGETS['2K'];
+function targetDimensions(target = '2K', width = null, height = null) {
+  const [longSide, shortSide] = TARGETS[target] || TARGETS['2K'];
+  // Vertical (9:16) video ka 2K matlab 1440x2560 hai, landscape canvas
+  // par blurred kinare nahi. Square/unknown par landscape default.
+  if (width && height && height > width) return [shortSide, longSide];
+  return [longSide, shortSide];
+}
+
+function buildPadFilter(target = '2K', width = null, height = null) {
+  const [w, h] = targetDimensions(target, width, height);
   return `[0:v]split=2[fg][bg];`
     + `[bg]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},gblur=sigma=40[bgb];`
     + `[fg]scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[fgs];`
@@ -221,9 +232,10 @@ function parseVideoInfo(text) {
  * 720p/1080p par 2 (phir ffmpeg exact 2K fit karta hai). Size maloom na
  * ho to 4 (sab se zyada detail, sust lekin pakka).
  */
-function chooseAiScale(width, height) {
+function chooseAiScale(width, height, target = '2K') {
   if (!width || !height) return 4;
-  const needed = Math.max(TARGET_WIDTH / width, TARGET_HEIGHT / height);
+  const [tw, th] = targetDimensions(target, width, height);
+  const needed = Math.max(tw / width, th / height);
   if (needed <= 2) return 2;
   if (needed <= 3) return 3;
   return 4;
@@ -267,14 +279,15 @@ function buildAiUpscaleArgs({ inputDir, outputDir, scale, modelDir, model = AI_M
 }
 
 /** Stage 3: AI frames + original audio -> exact 2K fit video. */
-function buildReencodeArgs({ framesDir, fps, input, output, target = '2K' }) {
+function buildReencodeArgs({ framesDir, fps, input, output, target = '2K', width = null, height = null }) {
   if (!framesDir || !input || !output) throw new Error('Re-encode ke liye frames, input aur output chahiyein.');
   return [
     '-hide_banner', '-y',
-    '-framerate', String(fps && fps > 0 ? fps : 30),
+    // fps parse kabhi tbr (90000) pakad leta hai; absurd fps par 30 mehfooz hai.
+    '-framerate', String(fps && fps >= 1 && fps <= 60 ? fps : 30),
     '-i', path.join(framesDir, 'frame_%06d.png'),
     '-i', input,
-    '-filter_complex', buildPadFilter(target),
+    '-filter_complex', buildPadFilter(target, width, height),
     '-map', '[vout]',
     '-map', '1:a?',
     '-c:v', 'libx264',
@@ -362,5 +375,6 @@ module.exports = {
   pcAiMode,
   chunkFrames,
   TARGETS,
+  targetDimensions,
   buildPadFilter,
 };
