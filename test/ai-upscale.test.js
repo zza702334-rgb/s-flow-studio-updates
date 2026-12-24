@@ -138,5 +138,5 @@ test('blurred-pad exact 2K aur 4K', () => {
     framesDir: '/f', fps: 24, input: 'in.mp4', output: 'in_4K.mp4', target: '4K',
   });
   assert.match(enc4k.join(' '), /3840:2160/);
-  assert.equal(upscale.outputPathFor('/v/video.mp4', '_4K'), '/v/video_4K.mp4');
+  assert.equal(upscale.outputPathFor('/v/video.mp4', '_4K'), path.join('/v', 'video_4K.mp4'));
 });

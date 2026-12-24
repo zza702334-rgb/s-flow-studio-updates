@@ -38,15 +38,15 @@ test('upscale engine imaan-daari: AI sirf Real-ESRGAN available honay par', () =
 });
 
 test('outputPathFor: *_2K.mp4, dobara _2K nahi lagta', () => {
-  assert.equal(upscale.outputPathFor('/v/video.mp4'), '/v/video_2K.mp4');
-  assert.equal(upscale.outputPathFor('/v/video.webm'), '/v/video_2K.mp4');
-  assert.equal(upscale.outputPathFor('/v/video_2K.mp4'), '/v/video_2K.mp4');
+  assert.equal(upscale.outputPathFor('/v/video.mp4'), path.join('/v', 'video_2K.mp4'));
+  assert.equal(upscale.outputPathFor('/v/video.webm'), path.join('/v', 'video_2K.mp4'));
+  assert.equal(upscale.outputPathFor('/v/video_2K.mp4'), path.join('/v', 'video_2K.mp4'));
 });
 
 test('uniqueOutputPath: maujooda file par (1) lagta hai', () => {
   const exists = (p) => p.endsWith('video_2K.mp4');
-  assert.equal(upscale.uniqueOutputPath('/v/video.mp4', exists), '/v/video_2K (1).mp4');
-  assert.equal(upscale.uniqueOutputPath('/v/video.mp4', () => false), '/v/video_2K.mp4');
+  assert.equal(upscale.uniqueOutputPath('/v/video.mp4', exists), path.join('/v', 'video_2K (1).mp4'));
+  assert.equal(upscale.uniqueOutputPath('/v/video.mp4', () => false), path.join('/v', 'video_2K.mp4'));
 });
 
 test('parseFfmpegProgress: time= se percent', () => {
