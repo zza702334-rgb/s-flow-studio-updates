@@ -1,0 +1,89 @@
+{
+  "build": {
+    "appId": "com.sflowstudio.app",
+    "asar": true,
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "extraResources": [
+      {
+        "filter": [
+          "ffmpeg.exe",
+          "ffmpeg",
+          "LICENSE*",
+          "README*"
+        ],
+        "from": "resources/ffmpeg",
+        "to": "ffmpeg"
+      },
+      {
+        "from": "resources/realesrgan",
+        "to": "realesrgan",
+        "filter": [
+          "realesrgan-ncnn-vulkan.exe",
+          "vcomp140.dll",
+          "LICENSE",
+          "README*",
+          "models/realesrgan-x4plus.bin",
+          "models/realesrgan-x4plus.param"
+        ]
+      }
+    ],
+    "files": [
+      "package.json",
+      "src/**/*",
+      "assets/**/*"
+    ],
+    "linux": {
+      "category": "AudioVideo",
+      "icon": "build/icon.png",
+      "target": [
+        "dir"
+      ]
+    },
+    "nsis": {
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "build/icon.ico",
+      "oneClick": false,
+      "perMachine": false,
+      "shortcutName": "S Flow Studio",
+      "uninstallerIcon": "build/icon.ico"
+    },
+    "productName": "S Flow Studio",
+    "win": {
+      "artifactName": "S-Flow-Studio-Setup-${version}.exe",
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "nsis"
+        }
+      ],
+      "signExecutable": false
+    }
+  },
+  "description": "S Flow Studio \u2014 alag alag Google Flow accounts, ek hi app mein",
+  "main": "src/main.js",
+  "name": "s-flow-studio",
+  "productName": "S Flow Studio",
+  "scripts": {
+    "check": "node scripts/check-env.js",
+    "dist": "node scripts/patch-builder-wine.js && electron-builder --win nsis --x64",
+    "pack": "electron-builder --win --dir --x64",
+    "pack:linux": "electron-builder --linux --dir --x64",
+    "start": "electron .",
+    "test": "node --test test/*.test.js"
+  },
+  "version": "0.1.1",
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}
