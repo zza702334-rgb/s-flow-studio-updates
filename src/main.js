@@ -167,8 +167,9 @@ if (!app) {
         selectedId,
         upscaleServers: upscaleServers.map((x) => {
           const row = { name: x.name, endpoint: x.endpoint };
+          // Token sirf encrypted save hota hai; encryption na mile to
+          // token is session tak rehta hai, plain disk par kabhi nahi.
           if (x.tokenEncrypted) row.tokenEncrypted = x.tokenEncrypted;
-          else if (x.token) row.token = x.token;
           return row;
         }),
       };
@@ -237,7 +238,10 @@ if (!app) {
         name: a.name,
         credits: a.credits,
         running: runningIds.has(a.id),
-        loginSaved: browserCore.hasSavedLogin(profileDirFor(a.id)),
+        loginSaved: browserCore.hasSavedLogin(profileDirFor(a.id))
+          || browserCore.hasSavedLogin(path.join(
+            userDataDir, 'Partitions',
+            'sflow-' + String(a.id).replace(/[^A-Za-z0-9-]/g, ''))),
         lastCreditUseDate: a.lastCreditUseDate || null,
         expectedRefreshDate: accountsCore.expectedRefreshDate(a),
       })),
@@ -457,6 +461,9 @@ if (!app) {
     if (!fs.existsSync(inputPath)) {
       throw new Error('Video file nahi mili. Shayad file move ya delete ho gayi hai.');
     }
+    if (!libraryCore.isPathInsideDir(inputPath, libraryDir)) {
+      throw new Error('Upscale ke liye pehle video Library mein import karein, phir wahan se chunein.');
+    }
     const serverMode = mode === 'server' || mode === 'server-2k' || mode === 'server-4k' || mode == null;
     const serverTarget = String(mode || '').endsWith('4k') ? '4K' : '2K';
     const aiMode = String(mode || '').startsWith('pc-') || mode === 'ai';
@@ -567,8 +574,18 @@ if (!app) {
               `Pehla server limit/masle par ruk gaya, ab ${nextServer.name || 'agla server'} try ho raha hai...`),
           );
         } else if (!aiMode) {
+          let info = { width: null, height: null };
+          try {
+            await runChild(job, ffmpeg.path, ['-hide_banner', '-i', inputPath]);
+          } catch (err) {
+            if (err.cancelled) throw err;
+            info = upscaleCore.parseVideoInfo(err.stderr || job.stderrTail);
+            job.durationSec = upscaleCore.parseDurationSeconds(err.stderr || job.stderrTail);
+          }
           await runChild(job, ffmpeg.path,
-            upscaleCore.buildUpscaleArgs({ input: inputPath, output }),
+            upscaleCore.buildUpscaleArgs({
+              input: inputPath, output, width: info.width, height: info.height,
+            }),
             ffmpegProgress('fast'));
         } else {
           // Probe: size/fps/duration maloom karo (ffmpeg -i, exit code ignore)
@@ -581,7 +598,7 @@ if (!app) {
             info = upscaleCore.parseVideoInfo(text);
             job.durationSec = upscaleCore.parseDurationSeconds(text);
           }
-          const scale = upscaleCore.chooseAiScale(info.width, info.height);
+          const scale = upscaleCore.chooseAiScale(info.width, info.height, serverTarget);
 
           job.tmpDir = fs.mkdtempSync(path.join(userDataDir, 'upscale-tmp-'));
           const framesIn = path.join(job.tmpDir, 'frames-in');
@@ -614,7 +631,11 @@ if (!app) {
             fs.mkdirSync(chunkIn, { recursive: true });
             fs.mkdirSync(chunkOut, { recursive: true });
             for (const name of chunks[ci]) {
-              fs.copyFileSync(path.join(framesIn, name), path.join(chunkIn, name));
+              try {
+                fs.renameSync(path.join(framesIn, name), path.join(chunkIn, name));
+              } catch (_) {
+                fs.copyFileSync(path.join(framesIn, name), path.join(chunkIn, name));
+              }
             }
             job.pollTimer = setInterval(() => {
               const done = doneFrames + countPng(chunkOut);
@@ -636,7 +657,11 @@ if (!app) {
               job.pollTimer = null;
             }
             for (const name of fs.readdirSync(chunkOut)) {
-              fs.copyFileSync(path.join(chunkOut, name), path.join(framesOut, name));
+              try {
+                fs.renameSync(path.join(chunkOut, name), path.join(framesOut, name));
+              } catch (_) {
+                fs.copyFileSync(path.join(chunkOut, name), path.join(framesOut, name));
+              }
             }
             doneFrames += chunks[ci].length;
             fs.rmSync(chunkIn, { recursive: true, force: true });
@@ -651,7 +676,8 @@ if (!app) {
           }
 
           await runChild(job, ffmpeg.path, upscaleCore.buildReencodeArgs({
-            framesDir: framesOut, fps: info.fps, input: inputPath, output, target: serverTarget,
+            framesDir: framesOut, fps: info.fps, input: inputPath, output,
+            target: serverTarget, width: info.width, height: info.height,
           }), ffmpegProgress('encode'));
         }
 
@@ -710,8 +736,10 @@ if (!app) {
   function registerIpc() {
     ipcMain.handle('sflow:get-state', () => buildState());
 
-    ipcMain.handle('sflow:add-account', () => {
-      const result = accountsCore.addAccount(accounts);
+    ipcMain.handle('sflow:add-account', (_event, name) => {
+      const result = accountsCore.addAccount(accounts, {
+        name: typeof name === 'string' ? name : undefined,
+      });
       accounts = result.accounts;
       selectedId = result.account.id;
       persistAccounts();
@@ -780,7 +808,11 @@ if (!app) {
       const profileDir = profileDirFor(id);
       fs.mkdirSync(profileDir, { recursive: true });
       // Downloads seedha library mein aayein (prefs merge, clobber nahi).
-      browserCore.writeDownloadPreference(profileDir, libraryDir);
+      // Browser pehle se khula ho to Preferences mat chhedo: Chrome band
+      // hote waqt apni settings wapas likh kar isay mita deta hai.
+      if (!isAccountRunning(id)) {
+        browserCore.writeDownloadPreference(profileDir, libraryDir);
+      }
       const child = browserCore.launchBrowser({
         browserPath: browser.path,
         profileDir,
@@ -830,6 +862,9 @@ if (!app) {
     ipcMain.handle('sflow:cancel-upscale', () => cancelUpscale());
     ipcMain.handle('sflow:pause-upscale', () => {
       if (!upscaleJob) return { ok: false, message: 'Abhi koi upscale nahi chal raha.' };
+      if (upscaleJob.mode !== 'ai') {
+        return { ok: false, message: 'Pause sirf PC AI mode mein hota hai. Server/Fast mode Roko se band hoga.' };
+      }
       upscaleJob.paused = !upscaleJob.paused;
       return {
         ok: true, paused: upscaleJob.paused,
@@ -842,10 +877,13 @@ if (!app) {
       if (!endpoint) {
         throw new Error('Server address sahi nahi hai. Masalan: https://ai.example.com');
       }
+      if (upscaleServers.some((x) => x.endpoint === endpoint)) {
+        throw new Error('Ye server pehle se laga hua hai.');
+      }
       const token = server && typeof server.apiKey === 'string' ? server.apiKey : '';
       upscaleServers.push({
-        name: (server && server.name && String(server.name).trim())
-          || `Server ${upscaleServers.length + 1}`,
+        name: ((server && server.name && String(server.name).trim().slice(0, 60))
+          || `Server ${upscaleServers.length + 1}`),
         endpoint,
         token,
         tokenEncrypted: encryptToken(token),
@@ -903,8 +941,21 @@ if (!app) {
         .replace(/\sS Flow Studio\/[\d.]+/g, '');
       contents.setUserAgent(ua);
     } catch (_) { /* ignore */ }
+    const isAllowedHost = (url) => {
+      let host = '';
+      try { host = new URL(url).hostname.toLowerCase(); } catch (_) { host = ''; }
+      return host === 'google.com' || host.endsWith('.google.com')
+        || host === 'youtube.com' || host.endsWith('.youtube.com')
+        || host === 'gstatic.com' || host.endsWith('.gstatic.com');
+    };
+    // Account session ke saath ajnabi site par navigation bhi na ho.
+    contents.on('will-navigate', (event, url) => {
+      if (!isAllowedHost(url)) event.preventDefault();
+    });
     contents.setWindowOpenHandler(({ url }) => {
-      // Google login popup bhi usi account partition mein khule.
+      // Google login popup bhi usi account partition mein khule, lekin
+      // ajnabi site ko account session ke saath kabhi na kholo.
+      if (!isAllowedHost(url)) return { action: 'deny' };
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -922,7 +973,8 @@ if (!app) {
       ses.on('will-download', (_event, item) => {
         try {
           fs.mkdirSync(libraryDir, { recursive: true });
-          let name = item.getFilename() || 'flow-video.mp4';
+          let name = path.basename(String(item.getFilename() || 'flow-video.mp4'))
+            .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_') || 'flow-video.mp4';
           let dest = path.join(libraryDir, name);
           let n = 1;
           while (fs.existsSync(dest)) {
@@ -1014,7 +1066,8 @@ if (!app) {
     app.on('before-quit', () => {
       if (upscaleJob) {
         upscaleJob.cancelled = true;
-        try { upscaleJob.child.kill(); } catch (_) { /* ignore */ }
+        try { if (upscaleJob.abort) upscaleJob.abort.abort(); } catch (_) { /* ignore */ }
+        try { if (upscaleJob.child) upscaleJob.child.kill(); } catch (_) { /* ignore */ }
       }
       // Browser profiles jaan boojh kar khuli rehti hain — user ka kaam
       // app band karne se band nahi hona chahiye.
