@@ -180,7 +180,12 @@ test('downloadAndInstall: progress MB/percent, verify, silent /S launch', async 
   assert.equal(last.mbDone, 2);
   assert.equal(last.mbTotal, 2);
   assert.equal(spawnCalls.length, 1);
-  assert.deepEqual(spawnCalls[0].args, ['/S']);
+  if (process.platform === 'win32') {
+    assert.match(spawnCalls[0].cmd, /powershell/i);
+    assert.ok(spawnCalls[0].args.join(' ').includes("'-ArgumentList'") || spawnCalls[0].args.join(' ').includes("'/S'"));
+  } else {
+    assert.deepEqual(spawnCalls[0].args, ['/S']);
+  }
   assert.equal(spawnCalls[0].opts.detached, true);
   assert.ok(!JSON.stringify(spawnCalls).includes('taskkill'));
 });
