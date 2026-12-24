@@ -131,7 +131,7 @@ jobs:
         run: npm test
 
       - name: Windows installer banao
-        run: npm run dist
+        run: npm run dist -- --publish never
 
       - name: Installer verify + hashes
         id: installer
