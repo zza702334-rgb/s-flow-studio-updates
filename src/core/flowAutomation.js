@@ -198,7 +198,7 @@
         // login tab mano jab kuch der waisa hi rahe aur prompt na aaye.
         if (!loginSeenAt) loginSeenAt = Date.now();
         if (Date.now() - loginSeenAt > Math.min(6000, (cfg.promptWaitMs || 90000) / 3)) {
-          return fail('login', 'Is account ka Flow login baqi hai. Neeche Flow panel mein ek dafa login kar lo, phir Video Banao dabao. Login ke baad dobara nahi mangega, credits nahi kate.');
+          return fail('login', 'Is account ka Flow login baqi hai. Chrome Mein Flow Kholo dabakar is account ka Gmail lagao, phir Video Banao dabao. Login ke baad dobara nahi mangega, credits nahi kate.');
         }
       } else {
         loginSeenAt = 0;
@@ -218,9 +218,9 @@
     if (!box) box = promptBox();
     if (!box) {
       if (loginState()) {
-        return fail('login', 'Is account ka Flow login baqi hai. Neeche Flow panel mein ek dafa login kar lo, phir Video Banao dabao. Login ke baad dobara nahi mangega, credits nahi kate.');
+        return fail('login', 'Is account ka Flow login baqi hai. Chrome Mein Flow Kholo dabakar is account ka Gmail lagao, phir Video Banao dabao. Login ke baad dobara nahi mangega, credits nahi kate.');
       }
-      return fail('prompt-box', 'Flow load honay ka intezar kiya lekin prompt wala khana nahi mila. Neeche Flow panel mein dekho Flow khula hai ya nahi, phir dobara Video Banao dabao. Credits nahi kate.');
+      return fail('prompt-box', 'Flow load honay ka intezar kiya lekin prompt wala khana nahi mila. Chrome Mein Flow Kholo dabakar dekho Flow khula hai ya nahi, phir dobara Video Banao dabao. Credits nahi kate.');
     }
 
     /* 2. Settings chip kholo */
@@ -414,7 +414,7 @@
     }, 20000);
     if (!started) {
       return { ok: false, step: 'generate-verify', uncertain: true, steps: steps,
-        error: 'Generate dab gaya lekin video banna shuru hona confirm nahi hua. Credits kat sakte hain, is liye dobara nahi dabaya. Neeche Flow panel mein khud dekh lo video ban rahi hai ya nahi.' };
+        error: 'Generate dab gaya lekin video banna shuru hona confirm nahi hua. Credits kat sakte hain, is liye dobara nahi dabaya. Chrome Mein Flow Kholo dabakar khud dekh lo video ban rahi hai ya nahi.' };
     }
     steps.push('generation-started');
     return { ok: true, steps: steps, videosBefore: videosBefore };
@@ -452,12 +452,12 @@
           node = node.parentElement;
         }
         return { ok: false, step: 'download-button',
-          error: 'Video ban gayi lekin download button nahi mila. Neeche Flow panel se download kar lo, file khud Library mein aa jayegi.' };
+          error: 'Video ban gayi lekin download button nahi mila. Chrome Mein Flow Kholo dabakar wahan se download kar lo, file Library mein aa jayegi.' };
       }
       await sleep(5000);
     }
     return { ok: false, step: 'download-timeout',
-      error: 'Video banne mein zyada waqt lag raha hai. Neeche Flow panel mein dekh lo; tayyar ho to download kar lo, file Library mein aa jayegi.' };
+      error: 'Video banne mein zyada waqt lag raha hai. Chrome Mein Flow Kholo dabakar dekh lo; tayyar ho to download kar lo, file Library mein aa jayegi.' };
   }
 
   function scriptFor(model, settings, prompt) {
