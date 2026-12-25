@@ -19,7 +19,8 @@
     'gemini-omni-flash-1.2': ['omni 1.2 flash', 'omni flash 1.2', 'gemini omni flash 1.2', 'omni flash', 'omni 1.2'],
   };
 
-  function buildConfig(model, settings, prompt) {
+  function buildConfig(model, settings, prompt, opts) {
+    const o = opts || {};
     return {
       model: model,
       modelAliases: MODEL_ALIASES[model] || MODEL_ALIASES['veo-3.1-lite'],
@@ -27,6 +28,9 @@
       duration: Number(settings.duration),
       resolution: settings.resolution,
       prompt: String(prompt || ''),
+      // Flow slow load ho to bhi khud intezar kare; user ko kuch na karna pare.
+      promptWaitMs: Number(o.promptWaitMs) || 90000,
+      pollMs: Number(o.pollMs) || 500,
     };
   }
 
@@ -43,11 +47,25 @@
     ].join(' '));
     const visible = (el) => {
       if (!el || el.disabled) return false;
+      if (el.getAttribute && el.getAttribute('aria-disabled') === 'true') return false;
       const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 1, height: 1 };
-      return r.width > 0 && r.height > 0;
+      return (r.width > 0 && r.height > 0) || el.offsetWidth > 0 || el.offsetHeight > 0;
     };
-    const clickables = () => Array.from(doc.querySelectorAll(
-      'button,[role="button"],[role="tab"],[role="option"],[role="menuitem"],[role="radio"],a'));
+    // Shadow DOM ke andar ke elements bhi dhoondo (Google web components).
+    const queryAll = (sel) => {
+      const out = [];
+      const walk = (root) => {
+        if (!root || !root.querySelectorAll) return;
+        out.push(...Array.from(root.querySelectorAll(sel)));
+        Array.from(root.querySelectorAll('*')).forEach((el) => {
+          if (el.shadowRoot) walk(el.shadowRoot);
+        });
+      };
+      walk(doc);
+      return out;
+    };
+    const clickables = () => queryAll(
+      'button,[role="button"],[role="tab"],[role="option"],[role="menuitem"],[role="radio"],a');
     const findBy = (pred) => clickables().filter(visible).find((el) => pred(labelOf(el), el));
     // Settings chip ki summary (masalan "Video 720p 4s crop_9_16 x1") option
     // nahi hai; use aspect/resolution/duration samajhna jhooti verify hogi.
@@ -59,7 +77,7 @@
       while (Date.now() < end) {
         const found = pred();
         if (found) return found;
-        await sleep(400);
+        await sleep(cfg.pollMs || 500);
       }
       return null;
     }
@@ -82,31 +100,88 @@
       return true;
     }
 
-    /* 0. Login check: sign-in page ho to generate ki koshish hi na karo */
-    const bodyText = norm(doc.body && (doc.body.innerText || doc.body.textContent));
-    if (/sign in|browser or app may not be secure/.test(bodyText)
-        && !findBy((t) => /video|crop_/.test(t))) {
-      return fail('login', 'Is account ka Flow login nahi hai. Pehle neeche Flow panel mein ek dafa login kar lo, phir Video Banao dabao. Login ke baad dobara nahi mangega.');
-    }
-
-    /* 1. Prompt box dhoondo; project list par hon to naya project kholo */
-    const promptBox = () => Array.from(doc.querySelectorAll(
-      'textarea,[contenteditable="true"],[role="textbox"]')).filter(visible)
-      .find((el) => {
-        const ph = norm(el.getAttribute && (el.getAttribute('placeholder') || el.getAttribute('aria-label')));
-        return /what|create|describe|prompt|kya|banana/.test(ph) || el.tagName === 'TEXTAREA';
+    /* 0+1. Flow load ka khud intezar, login pehchan, project khud kholna,
+       prompt khana mazboot tareeqon se dhoondhna. User sirf prompt dalta hai;
+       baaki sab khud. Credits wala koi click yahan nahi hota: sirf
+       project/entry buttons, generate/upgrade/subscribe kabhi nahi. */
+    const pageUrl = () => norm((win.location && win.location.href) || '');
+    const loginState = () => {
+      const text = norm(doc.body && (doc.body.innerText || doc.body.textContent));
+      if (/accounts\.google\.com|signin|servicelogin/.test(pageUrl())) return true;
+      if (/browser or app may not be secure|couldn'?t sign you in/.test(text)) return true;
+      const emailBox = queryAll('input[type="email"],input[name="identifier"]').filter(visible)[0];
+      if (emailBox) return true;
+      return /(^|\s)sign in(\s|$)/.test(text)
+        && !findBy((t) => /new project|create project|crop_|videocam/.test(t));
+    };
+    const PROMPT_HINT = /what|create|describe|prompt|type|enter|imagine|idea|write|kya|banana|banayen|likhen|tasveer|video|describe|crea|crear|cr[ée]er|beschreib|erstellen|\u0628\u0646\u0627\u0626|\u0644\u06a9\u06be|\u092c\u0928\u093e|\u0932\u093f\u0916/;
+    const promptBox = () => {
+      const cands = queryAll('textarea,input[type="text"],[contenteditable],[role="textbox"]')
+        .filter(visible)
+        .filter((el) => {
+          const ce = el.getAttribute && el.getAttribute('contenteditable');
+          if (ce !== null && ce !== undefined && ce !== '' && ce !== 'true' && ce !== 'plaintext-only'
+              && el.tagName !== 'TEXTAREA' && el.tagName !== 'INPUT'
+              && !(el.getAttribute && el.getAttribute('role') === 'textbox')) return false;
+          const hint = norm([
+            el.getAttribute && el.getAttribute('placeholder'),
+            el.getAttribute && el.getAttribute('aria-label'),
+            el.getAttribute && el.getAttribute('data-placeholder'),
+            el.getAttribute && el.getAttribute('title'),
+          ].join(' '));
+          if (/search|filter|project name|title|rename|email|password/.test(hint)) return false;
+          return PROMPT_HINT.test(hint) || el.tagName === 'TEXTAREA'
+            || (el.getAttribute && el.getAttribute('role') === 'textbox')
+            || ce === 'true' || ce === 'plaintext-only' || ce === '';
+        });
+      // Sab se bara khana asal prompt hota hai; chhote search/title nahi.
+      cands.sort((a, b) => {
+        const ra = a.getBoundingClientRect ? a.getBoundingClientRect() : { width: 0, height: 0 };
+        const rb = b.getBoundingClientRect ? b.getBoundingClientRect() : { width: 0, height: 0 };
+        return (rb.width * rb.height) - (ra.width * ra.height);
       });
-    let box = await waitFor(promptBox, 8000);
-    if (!box) {
-      const newProject = findBy((t) => /new project|create project|naya project|^\+$|add_2 create/.test(t));
-      if (newProject) {
-        newProject.click();
-        steps.push('project');
-        box = await waitFor(promptBox, 20000);
+      return cands[0] || null;
+    };
+    const safeEntryButton = () => findBy((t) => {
+      if (/generate|upgrade|subscribe|buy|credits|pricing|download|delete|share/.test(t)) return false;
+      return /new project|create project|naya project|create with flow|try flow|get started|start creating|open flow|add_2|add_circle|\+\s*new/.test(t)
+        || t === '+' || t === 'add';
+    });
+    let box = null;
+    let entryClicks = 0;
+    const deadline = Date.now() + (cfg.promptWaitMs || 90000);
+    let loginSeenAt = 0;
+    while (Date.now() < deadline) {
+      box = promptBox();
+      if (box) break;
+      if (loginState()) {
+        // Load ke darmiyan lamha-bhar sign-in text aa sakta hai; pakka
+        // login tab mano jab kuch der waisa hi rahe aur prompt na aaye.
+        if (!loginSeenAt) loginSeenAt = Date.now();
+        if (Date.now() - loginSeenAt > Math.min(6000, (cfg.promptWaitMs || 90000) / 3)) {
+          return fail('login', 'Is account ka Flow login baqi hai. Neeche Flow panel mein ek dafa login kar lo, phir Video Banao dabao. Login ke baad dobara nahi mangega, credits nahi kate.');
+        }
+      } else {
+        loginSeenAt = 0;
+        if (entryClicks < 4) {
+          const entry = safeEntryButton();
+          if (entry) {
+            entry.click();
+            entryClicks += 1;
+            if (!steps.includes('project')) steps.push('project');
+            await sleep(1500);
+            continue;
+          }
+        }
       }
+      await sleep(cfg.pollMs || 500);
     }
+    if (!box) box = promptBox();
     if (!box) {
-      return fail('prompt-box', 'Flow ke andar prompt wala khana nahi mila. Shayad login ya project khulna baqi hai. Neeche panel mein Flow khula dekh kar dobara Video Banao dabao.');
+      if (loginState()) {
+        return fail('login', 'Is account ka Flow login baqi hai. Neeche Flow panel mein ek dafa login kar lo, phir Video Banao dabao. Login ke baad dobara nahi mangega, credits nahi kate.');
+      }
+      return fail('prompt-box', 'Flow load honay ka intezar kiya lekin prompt wala khana nahi mila. Neeche Flow panel mein dekho Flow khula hai ya nahi, phir dobara Video Banao dabao. Credits nahi kate.');
     }
 
     /* 2. Settings chip kholo */
@@ -184,7 +259,7 @@
       if (!isSelected(durBtn)) { durBtn.click(); await sleep(700); }
       steps.push('duration:' + cfg.duration + 's');
     } else {
-      const slider = Array.from(doc.querySelectorAll('input[type="range"],[role="slider"]'))
+      const slider = queryAll('input[type="range"],[role="slider"]')
         .filter(visible)[0];
       if (slider) {
         slider.focus && slider.focus();
@@ -259,23 +334,26 @@
     steps.push('prompt');
 
     /* 11. Generate khud dabao, sirf ek dafa */
-    const genBtn = await waitFor(() => findBy((t) =>
-      (/arrow_forward/.test(t) || /(^|\s)(create|generate)(\s|$)/.test(t))
-      && !/project|new/.test(t)), 8000);
+    const genPred = (t) => (/arrow_forward|arrow_upward|(^|\s)send(\s|$)/.test(t)
+      || /(^|\s)(create|generate)(\s|$)/.test(t))
+      && !/project|new|upgrade|subscribe/.test(t);
+    const genBtn = await waitFor(() => findBy(genPred), 15000);
     if (!genBtn) {
       return fail('generate', 'Flow ka Generate button nahi mila. Video nahi banayi gayi, credits nahi kate.');
     }
-    const videosBefore = Array.from(doc.querySelectorAll('video'))
+    const videosBefore = queryAll('video')
       .map((v) => v.currentSrc || v.src || '').filter(Boolean);
-    genBtn.click();
-    steps.push('generate-clicked');
+    if (!steps.includes('generate-clicked')) {
+      genBtn.click();
+      steps.push('generate-clicked');
+    }
 
     /* 12. Generation shuru hona verify karo; dobara click kabhi nahi */
     const started = await waitFor(() => {
       const text = norm(doc.body && (doc.body.innerText || doc.body.textContent));
       if (/generating|creating your|in progress|queued/.test(text)) return true;
       if (/\b\d{1,3}%/.test(text)) return true;
-      const btn = findBy((t) => (/arrow_forward/.test(t) || /(^|\s)(create|generate)(\s|$)/.test(t)) && !/project|new/.test(t));
+      const btn = findBy(genPred);
       if (!btn) return true;
       const nowText = norm(box.value !== undefined ? box.value : box.textContent);
       return nowText === '' || !nowText.includes(norm(cfg.prompt).slice(0, 40));
