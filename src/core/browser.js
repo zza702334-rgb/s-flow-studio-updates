@@ -48,15 +48,19 @@ const BROWSER_NOT_FOUND_MESSAGE = 'Is computer par Google Chrome ya Microsoft Ed
   + 'Flow kholne ke liye pehle Chrome install karein, phir dobara koshish karein.';
 
 /** Profile launch arguments — pure function, testable. */
-function buildLaunchArgs({ profileDir, url = FLOW_URL }) {
+function buildLaunchArgs({ profileDir, url = FLOW_URL, debugPort }) {
   if (!profileDir) throw new Error('Profile folder maloom nahi hai.');
-  return [
+  const args = [
     `--user-data-dir=${profileDir}`,
     '--no-first-run',
     '--no-default-browser-check',
     '--start-maximized',
-    url,
   ];
+  // Generation isi profile se peeche chalti hai, is liye Add Account wala
+  // Chrome bhi debugging port ke saath khulta hai (sirf 127.0.0.1).
+  if (debugPort) args.push(`--remote-debugging-port=${debugPort}`, '--remote-allow-origins=*');
+  args.push(url);
+  return args;
 }
 
 /**
@@ -160,8 +164,8 @@ function createRunningTracker() {
  * Browser detached launch karta hai taake app band hone par bhi profile
  * window khuli rahe. Return: child process (ya spawn error par throw).
  */
-function launchBrowser({ browserPath, profileDir, url = FLOW_URL, spawnImpl = spawn }) {
-  const args = buildLaunchArgs({ profileDir, url });
+function launchBrowser({ browserPath, profileDir, url = FLOW_URL, debugPort, spawnImpl = spawn }) {
+  const args = buildLaunchArgs({ profileDir, url, debugPort });
   const child = spawnImpl(browserPath, args, {
     detached: true,
     stdio: 'ignore',
