@@ -26,6 +26,9 @@ contextBridge.exposeInMainWorld('sflow', {
   markCreditUse: (id) => ipcRenderer.invoke('sflow:mark-credit-use', id),
   /** Account ki alag Chrome/Edge profile mein Flow kholta hai. */
   openFlow: (id) => ipcRenderer.invoke('sflow:open-flow', id),
+  /** Generation account wale Chrome profile se peeche chhupa kar. */
+  generateViaChrome: (payload) => ipcRenderer.invoke('sflow:generate-via-chrome', payload),
+  onChromePhase: (callback) => subscribe('sflow:chrome-phase', callback),
   listLibrary: () => ipcRenderer.invoke('sflow:list-library'),
   /** filePath diya jaye to seedha import, warna file dialog khulta hai. */
   importVideo: (filePath) => ipcRenderer.invoke('sflow:import-video', filePath),
