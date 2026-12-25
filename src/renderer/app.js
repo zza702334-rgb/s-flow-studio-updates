@@ -232,7 +232,7 @@ function renderTotals() {
   if (els.totalAccounts) els.totalAccounts.textContent = totals.accountCount + ' accounts';
   if (els.totalActive) {
     els.totalActive.innerHTML = '<span class="status-light light-active" aria-hidden="true"></span>'
-      + totals.activeCount + ' active';
+      + (totals.connectedCount != null ? totals.connectedCount : totals.activeCount) + ' connect';
   }
   if (els.appResetNote) {
     const resetAt = state.creditRefresh && state.creditRefresh.appResetAt
@@ -285,15 +285,14 @@ function renderAccounts() {
     card.setAttribute('data-account-id', acc.id);
     card.setAttribute('role', 'button');
     card.setAttribute('tabindex', '0');
-    const statusText = acc.running
-      ? 'Connect hai — Flow khula hai'
-      : acc.loginSaved
-        ? 'Connect hai — login save hai'
-        : 'Login baqi hai';
-    const statusClass = acc.running ? 'status-active'
-      : acc.loginSaved ? 'status-saved' : 'status-off';
-    const lightClass = acc.running ? 'light-active'
-      : acc.loginSaved ? 'light-saved' : 'light-off';
+    // 0.1.12: green light sirf pakke connect par (asal login check).
+    const conn = acc.connection || {};
+    const statusText = conn.label
+      || (acc.loginSaved ? 'Login save lagta hai — pakka check Chrome khulne par hoga' : 'Login baqi hai');
+    const statusClass = conn.connected ? 'status-active'
+      : conn.state === 'saved' ? 'status-saved' : 'status-off';
+    const lightClass = conn.connected ? 'light-active'
+      : conn.state === 'saved' ? 'light-saved' : 'light-off';
     card.innerHTML =
       '<div class="account-top">' +
         '<span class="avatar-wrap"><span class="account-avatar">' + (idx + 1) + '</span>' +
@@ -303,8 +302,8 @@ function renderAccounts() {
           '<span class="account-sub ' + statusClass + '">' +
             '<span class="status-light ' + lightClass + '" aria-hidden="true"></span>' + statusText +
           '</span>' +
-          (acc.loginSaved
-            ? '<br><span class="account-sub login-saved">Login save lagta hai</span>' : '') +
+          (acc.running
+            ? '<br><span class="account-sub login-saved">Chrome khula hai</span>' : '') +
         '</span>' +
         (sel && acc.id === sel.id ? '<span class="selected-tag">SELECTED</span>' : '') +
       '</div>' +
@@ -439,7 +438,9 @@ function renderUpdate(status) {
       offline: 'Internet/server se connection nahi — dobara try karo',
       retry: 'Connection dobara try ho raha hai…',
       retrying: 'Connection dobara try ho raha hai…',
-      error: 'Server/update mein masla aa gaya — dobara try karo'
+      error: 'Server/update mein masla aa gaya — dobara try karo',
+      'update-blocked': 'Server se connect hai — update install ruka hai, Dobara Try Karo',
+      installing: 'Update install ho raha hai, app khud wapas khulegi…'
     };
     text = labels[st] || ('Server: ' + st);
   }
@@ -456,8 +457,8 @@ function renderUpdate(status) {
   if (els.updateDot) els.updateDot.setAttribute('data-state', st);
   if (els.checkUpdateBtn) {
     els.checkUpdateBtn.textContent =
-      (st === 'offline' || st === 'error') ? 'Dobara Try Karo' : 'Check Update';
-    els.checkUpdateBtn.disabled = (st === 'checking' || st === 'downloading' || st === 'retrying');
+      (st === 'offline' || st === 'error' || st === 'update-blocked') ? 'Dobara Try Karo' : 'Check Update';
+    els.checkUpdateBtn.disabled = (st === 'downloading' || st === 'installing');
   }
   els.versionLabel.textContent = state.version ? 'v' + state.version : '';
 }
@@ -755,8 +756,10 @@ function updateFlowBackendStatus() {
   const sel = selectedAccount();
   if (!sel) {
     els.flowBackendStatus.textContent = 'Pehle ek account select karo. Video peeche backend mein banegi, Flow yahan nazar nahi aayega.';
-  } else if (sel.loginSaved || sel.running) {
-    els.flowBackendStatus.textContent = sel.name + ' connect hai (green light). Prompt likho, video peeche backend mein khud banegi.';
+  } else if (sel.connection && sel.connection.connected) {
+    els.flowBackendStatus.textContent = sel.name + ' connect hai (green light, login pakka). Prompt likho, video peeche backend mein khud banegi.';
+  } else if (sel.connection && sel.connection.state === 'saved') {
+    els.flowBackendStatus.textContent = sel.name + ' ka login save lagta hai. Video Banao dabane par asal check hoga; login na ho to Chrome wala button dabakar Gmail lagao.';
   } else {
     els.flowBackendStatus.textContent = sel.name + ' ka login baqi hai: "Chrome Mein Flow Kholo — Gmail Lagao" dabakar Gmail lagao, phir green light aa jayegi.';
   }
