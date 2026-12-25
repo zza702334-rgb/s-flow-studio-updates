@@ -76,10 +76,15 @@ test('0.1.8: loop guard — wahi version dobara khud install nahi, force par hog
   assert.equal(updater.decideAutoInstall({ attempt: null, version: '0.1.8', now }).allowed, true);
   const attempt = updater.nextAttemptRecord({ attempt: null, version: '0.1.8', now });
   assert.deepEqual(attempt, { version: '0.1.8', at: now, count: 1 });
-  // Ek ghante baad app phir purani khuli: khud band wala loop nahi
-  const blocked = updater.decideAutoInstall({ attempt, version: '0.1.8', now: now + 3600e3 });
+  // 0.1.12: foran reopen par loop nahi, 2 minute baad khud retry,
+  // 3 koshishon ke baad guard (force phir bhi chalega)
+  const blocked = updater.decideAutoInstall({ attempt, version: '0.1.8', now: now + 30e3 });
   assert.equal(blocked.allowed, false);
-  assert.equal(blocked.reason, 'loop-guard');
+  assert.equal(blocked.reason, 'just-tried');
+  assert.equal(updater.decideAutoInstall({ attempt, version: '0.1.8', now: now + 3600e3 }).allowed, true);
+  assert.equal(updater.decideAutoInstall({
+    attempt: { ...attempt, count: 3 }, version: '0.1.8', now: now + 3600e3,
+  }).reason, 'loop-guard');
   // Dobara Try (force) par koshish hogi, count badhega
   assert.equal(updater.decideAutoInstall({ attempt, version: '0.1.8', now: now + 3600e3, force: true }).allowed, true);
   assert.equal(updater.nextAttemptRecord({ attempt, version: '0.1.8', now: now + 3600e3 }).count, 2);
@@ -92,7 +97,8 @@ test('0.1.8: main process — catch-all, attempt yaad, quit se pehle waqfa, manu
   const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
   assert.match(main, /update-state\.json/);
   assert.match(main, /decideAutoInstall/);
-  assert.match(main, /app ko dobara band nahi kiya jayega/);
+  assert.match(main, /update-blocked/);
+  assert.match(main, /Server se connect hai/);
   assert.match(main, /saveUpdateAttempt\(updaterCore\.nextAttemptRecord/);
   assert.match(main, /clearUpdateAttempt\(\)/);
   assert.match(main, /setTimeout\(\(\) => app\.quit\(\), 4000\)/);
@@ -110,6 +116,6 @@ test('0.1.8: installer silent install ke baad app khud wapas kholta hai', () => 
   const customInstall = nsh.split('!macro customInstall')[1].split('!macroend')[0];
   assert.match(customInstall, /\$\{if\} \$\{Silent\}/);
   assert.match(customInstall, /ExecShellAsUser.*S Flow Studio\.exe.*--updated/);
-  assert.match(nsh, /-0\.1\.8/);
+  assert.match(nsh, /-0\.1\.12/);
   assert.ok(!/taskkill/i.test(nsh.replace(/;.*$/gm, '')));
 });

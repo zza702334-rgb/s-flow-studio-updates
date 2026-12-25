@@ -35,7 +35,8 @@ test('0.1.9: pehla server band, GitHub fallback se update mil gaya', async () =>
   };
   const st = await updater.checkForUpdate({ fetchImpl, currentVersion: '0.1.8', sleepImpl: async () => {} });
   assert.equal(st.state, 'available'); assert.equal(st.sourceIndex, 1);
-  assert.match(st.message, /dusre server se connect/);
+  assert.match(st.message, /dusre server GitHub server se connect/);
+  assert.equal(st.sourceName, 'GitHub server');
 });
 
 test('0.1.9: server slow (jawab hi nahi) — timeout, phir fallback', async () => {

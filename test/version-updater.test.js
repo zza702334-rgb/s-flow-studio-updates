@@ -259,10 +259,10 @@ test('0.1.2: NSIS installer purani app band honay ka intezar karta hai', () => {
   assert.match(nsh, /Sleep 2000/);
   assert.ok(!/taskkill/i.test(nsh.replace(/;.*$/gm, '')));
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.1.11');
+  assert.equal(pkg.version, '0.1.12');
   // Accounts/userData uninstall par delete nahi hota.
   assert.equal(pkg.build.nsis.deleteAppDataOnUninstall, false);
-  assert.equal(version.CURRENT_VERSION, '0.1.11');
+  assert.equal(version.CURRENT_VERSION, '0.1.12');
 });
 
 test('0.1.3: NSIS purani folder khud retry-clean karta hai, uninstall fail par bhi aage badhta hai', () => {
@@ -323,7 +323,7 @@ test('0.1.6: lock par rukna nahi — processes band, nayi folder fallback, https
   assert.ok(!/taskkill/i.test(code));
   // Rename fail -> nayi folder fallback, rukne wala Quit/MessageBox nahi
   assert.match(nsh, /!macro sflowPickFallback/);
-  assert.match(nsh, /-0\.1\.8/);
+  assert.match(nsh, /-0\.1\.12/);
   assert.match(nsh, /StrCpy \$INSTDIR \$R7/);
   assert.match(nsh, /StrCpy \$appExe/);
   assert.ok(!/Purani S Flow Studio files abhi band nahi ho sakin/.test(nsh));

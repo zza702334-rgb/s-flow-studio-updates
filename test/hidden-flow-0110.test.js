@@ -37,7 +37,7 @@ test('0.1.11: generation hidden webview mein, login na ho to saaf wajah + Chrome
   assert.match(app, /Chrome Mein Flow Kholo — Gmail Lagao.*dabakar is account ka Gmail lagao/);
   assert.match(app, /login baqi hai/);
   // Jhoota connect nahi: green sirf loginSaved/running par.
-  assert.match(app, /sel\.loginSaved \|\| sel\.running/);
+  assert.match(app, /sel\.connection && sel\.connection\.connected/);
 });
 
 test('0.1.11: loading box video-size, logo, asal marhala, jhoota percent nahi', () => {
