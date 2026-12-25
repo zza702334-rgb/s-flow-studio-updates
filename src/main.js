@@ -32,7 +32,7 @@ const libraryCore = require('./core/library');
 const upscaleCore = require('./core/upscale');
 const updaterCore = require('./core/updater');
 const serverUpscaleCore = require('./core/serverUpscale');
-const { CURRENT_VERSION, UPDATE_MANIFEST_URL } = require('./core/version');
+const { CURRENT_VERSION, UPDATE_MANIFEST_URL, UPDATE_MANIFEST_URLS } = require('./core/version');
 
 // Electron guard: tests / node --check mein electron maujood na ho to
 // ye file require hone par crash nahi karti.
@@ -312,6 +312,7 @@ if (!app) {
   // Server se fully connected rehne ka nizam:
   // startup check + online transition + resume + periodic/backoff retry.
   let updateCheckInFlight = false;
+  let updateQuitScheduled = false;
   let updateFailureCount = 0;
   let updateTimer = null;
   let wasOnline = true;
@@ -338,7 +339,7 @@ if (!app) {
       });
       const result = await updaterCore.checkForUpdate({
         currentVersion: CURRENT_VERSION,
-        url: UPDATE_MANIFEST_URL,
+        urls: UPDATE_MANIFEST_URLS,
       });
 
       if (!result.connected) {
@@ -396,7 +397,13 @@ if (!app) {
         // honay ke baad hi installer chalata hai, is liye app foran normal
         // quit karti hai taake files unlock ho jayein. taskkill /T kabhi
         // nahi — normal quit hai.
-        setTimeout(() => app.quit(), 4000);
+        // 0.1.9: quit sirf yahin, sirf ek dafa, sirf jab installer
+        // asal mein chal raha ho. Connect/download/install fail par
+        // yahan kabhi nahi pohonchta, app chalti rehti hai.
+        if (!updateQuitScheduled) {
+          updateQuitScheduled = true;
+          setTimeout(() => app.quit(), 4000);
+        }
       } else {
         scheduleUpdateCheck(updaterCore.nextRetryDelayMs(updateFailureCount));
         updateFailureCount += 1;
@@ -1066,6 +1073,11 @@ if (!app) {
     });
     mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
     mainWindow.on('closed', () => { mainWindow = null; });
+    // 0.1.9: renderer crash ho to window khud wapas bane, app band na ho.
+    mainWindow.webContents.on('render-process-gone', (_e, details) => {
+      logCrash('render-process-gone', new Error(details && details.reason));
+      if (!updateQuitScheduled) setTimeout(() => { try { createWindow(); } catch (_) {} }, 1000);
+    });
     // Window focus par roz ka reset + running status taaza ho jaye.
     mainWindow.on('focus', () => broadcastState());
   }
@@ -1093,7 +1105,10 @@ if (!app) {
     app.quit();
   } else {
     app.on('second-instance', () => {
-      if (mainWindow) {
+      // 0.1.9: purani process zinda ho lekin window na ho to nayi
+      // window bane — warna dusri launch khud band hokar app band lagti thi.
+      if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+      else {
         if (mainWindow.isMinimized()) mainWindow.restore();
         mainWindow.focus();
       }
