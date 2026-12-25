@@ -373,11 +373,11 @@ textarea:focus{border-color:var(--orange);box-shadow:0 0 0 4px rgba(249,115,22,.
 .hero-copy h2{font-size:clamp(32px,3.4vw,46px)}
 .hero-sub{margin:7px 0 10px;font-size:15.5px}
 .hero-kicker{margin-bottom:6px}
-.embedded-flow-panel{border:2.5px solid rgba(234,88,12,.65);box-shadow:0 18px 45px rgba(249,115,22,.35),0 0 0 4px rgba(251,191,36,.18);padding:16px 18px}
-.embedded-flow-status{margin:0 0 10px;font-weight:850;color:var(--deep);font-size:14px}
-.embedded-flow-wrap{height:620px;border:2px solid rgba(249,115,22,.45);border-radius:18px;overflow:hidden;background:#fff;box-shadow:inset 0 0 0 1px #fff,0 14px 34px rgba(249,115,22,.25)}
-.embedded-flow-wrap webview,.embedded-flow-wrap iframe{width:100%;height:100%;border:0;display:flex}
-.embedded-flow-empty{height:100%;display:grid;place-items:center;text-align:center;padding:28px;color:var(--muted);font-weight:800;background:linear-gradient(135deg,#fff7ed,#ffedd5)}
+.prompt-panel{border:2.5px solid rgba(234,88,12,.65);box-shadow:0 18px 45px rgba(249,115,22,.35),0 0 0 4px rgba(251,191,36,.18);padding:16px 18px}
+.flow-backend-status{margin:0 0 10px;font-weight:850;color:var(--deep);font-size:14px}
+/* Flow backend peeche chalta hai: screen se bilkul bahar, nazar nahi aata */
+.hidden-flow-host{position:fixed;left:-10000px;top:0;width:1280px;height:800px;overflow:hidden;pointer-events:none}
+.hidden-flow-host webview,.hidden-flow-host iframe{width:1280px;height:800px;border:0;display:flex}
 .batch-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
 .batch-select-all{display:inline-flex;align-items:center;gap:8px;font-weight:900;color:var(--deep);cursor:pointer}
 .batch-select-all input,.library-batch-check{width:19px;height:19px;accent-color:#ea580c;cursor:pointer;flex:none}
@@ -489,7 +489,7 @@ body{
   border:1.5px solid var(--panel-border);
   backdrop-filter:blur(10px) saturate(1.35);
 }
-.models-panel,.embedded-flow-panel{
+.models-panel,.prompt-panel{
   border:2.5px solid rgba(232,76,6,.72);
   box-shadow:0 24px 58px rgba(217,72,6,.34),0 0 0 4px rgba(255,194,31,.22),
              inset 0 1px 0 #fff,inset 0 -14px 28px rgba(255,170,60,.14);
@@ -608,12 +608,6 @@ body{
   border:1.5px solid rgba(232,76,6,.6);color:#6d2604;
   box-shadow:0 12px 30px rgba(242,98,15,.32),inset 0 1px 0 #fff;
 }
-/* embedded Flow + player frames: golden glow ring */
-.embedded-flow-wrap{
-  border:2.5px solid rgba(255,170,40,.85);
-  box-shadow:0 0 0 4px rgba(255,194,31,.2),0 20px 48px rgba(185,58,6,.32),
-             inset 0 0 0 1px #fff;
-}
 .player-wrap{
   box-shadow:inset 0 0 0 2.5px rgba(255,194,31,.85),0 0 0 4px rgba(255,170,40,.2),
              0 22px 52px rgba(90,35,4,.42);
@@ -645,3 +639,80 @@ body{
   border-radius:999px;background:linear-gradient(180deg,var(--gold),var(--molten),var(--coral))}
 .account-list::-webkit-scrollbar-track,.library-list::-webkit-scrollbar-track{
   border-radius:999px;background:rgba(255,220,180,.6)}
+
+/* Generation loading box: video-size, premium white/orange flowing.
+   Bara crystal S logo, do ghoomte golden rings, play badge, sparkles,
+   flowing dashed waves, chalti shine, chamakti downloading bar. */
+.generation-stage{display:grid;gap:14px;margin:14px 0}
+.generation-stage[hidden]{display:none}
+.gen-box{position:relative;margin:0 auto;width:min(100%,560px);border-radius:24px;overflow:hidden;border:2.5px solid rgba(255,170,40,.95);box-shadow:0 0 0 4px rgba(255,194,31,.22),0 24px 56px rgba(185,58,6,.38),inset 0 1px 0 #fff;background:linear-gradient(150deg,#fffdf8,#ffedd5 42%,#fed7aa 78%,#fdba74)}
+.gen-box.ratio-9-16{aspect-ratio:9/16;width:min(100%,340px)}
+.gen-box.ratio-16-9{aspect-ratio:16/9}
+.gen-box video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#1a0d02}
+.gen-loading{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:22px;overflow:hidden}
+.gen-loading::before{content:"";position:absolute;inset:-40%;background:linear-gradient(115deg,transparent 28%,rgba(255,255,255,.85) 44%,rgba(251,146,60,.5) 56%,transparent 72%);animation:genShine 2.4s linear infinite;z-index:1}
+.gen-loading::after{content:"";position:absolute;inset:0;background:radial-gradient(circle at 50% 36%,rgba(255,220,140,.8),transparent 55%),radial-gradient(circle at 85% 92%,rgba(234,88,12,.38),transparent 52%),radial-gradient(circle at 8% 8%,rgba(255,255,255,.9),transparent 45%)}
+@keyframes genShine{from{transform:translateX(-55%)}to{transform:translateX(55%)}}
+.gen-waves{position:absolute;inset:0;width:100%;height:100%;z-index:0;opacity:.55}
+.gen-waves path{fill:none;stroke:#f59e0b;stroke-width:2.4;stroke-dasharray:9 8;stroke-linecap:round;animation:genWaveFlow 2.8s linear infinite}
+.gen-waves path:nth-child(2){stroke:#ea580c;animation-duration:3.6s;animation-direction:reverse}
+.gen-waves path:nth-child(3){stroke:#fbbf24;animation-duration:4.4s}
+@keyframes genWaveFlow{to{stroke-dashoffset:-68}}
+.gen-spark{position:absolute;z-index:1;width:9px;height:9px;border-radius:50%;background:radial-gradient(circle,#fff 0%,#fde68a 38%,#f59e0b 72%,transparent 100%);box-shadow:0 0 14px 4px rgba(251,191,36,.75);animation:genSpark 1.9s ease-in-out infinite}
+.gen-spark.s1{left:14%;top:16%}.gen-spark.s2{right:16%;top:22%;animation-delay:.35s;width:7px;height:7px}
+.gen-spark.s3{left:20%;bottom:24%;animation-delay:.7s}.gen-spark.s4{right:12%;bottom:30%;animation-delay:1s;width:11px;height:11px}
+.gen-spark.s5{left:46%;top:9%;animation-delay:1.25s;width:6px;height:6px}.gen-spark.s6{right:34%;bottom:12%;animation-delay:.5s;width:7px;height:7px}
+@keyframes genSpark{0%,100%{transform:translateY(0) scale(.65);opacity:.45}50%{transform:translateY(-11px) scale(1.25);opacity:1}}
+.gen-inner{position:relative;z-index:2;display:grid;justify-items:center;gap:11px;width:min(100%,330px)}
+.gen-logo-wrap{position:relative;width:148px;height:148px;display:grid;place-items:center}
+.gen-logo-wrap::before{content:"";position:absolute;inset:12px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.95),rgba(255,213,128,.55) 58%,transparent 74%);animation:genGlow 2.2s ease-in-out infinite}
+@keyframes genGlow{0%,100%{transform:scale(.94);opacity:.75}50%{transform:scale(1.07);opacity:1}}
+.gen-logo-wrap img{position:relative;width:118px;height:118px;object-fit:contain;border-radius:50%;mix-blend-mode:multiply;filter:drop-shadow(0 14px 26px rgba(234,88,12,.6));animation:genFloat 2.4s ease-in-out infinite}
+.gen-ring{position:absolute;inset:0;border-radius:50%;border:5px solid rgba(251,191,36,.3);border-top-color:#ea580c;border-right-color:#f59e0b;box-shadow:0 0 22px rgba(245,158,11,.45);animation:genSpin 1.15s linear infinite}
+.gen-ring2{position:absolute;inset:11px;border-radius:50%;border:3px dashed rgba(234,88,12,.65);border-bottom-color:#fbbf24;animation:genSpinRev 2.6s linear infinite}
+@keyframes genSpin{to{transform:rotate(360deg)}}
+@keyframes genSpinRev{to{transform:rotate(-360deg)}}
+@keyframes genFloat{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-7px) scale(1.045)}}
+.gen-play{position:absolute;right:8px;bottom:10px;width:38px;height:38px;border-radius:50%;background:linear-gradient(145deg,#fff7ed,#fdba74 55%,#ea580c);border:2px solid #fff;box-shadow:0 8px 20px rgba(194,65,12,.55),inset 0 1px 0 #fff;animation:genPlayPulse 1.6s ease-in-out infinite}
+.gen-play::before{content:"";position:absolute;left:14px;top:10px;border-left:13px solid #fff;border-top:8px solid transparent;border-bottom:8px solid transparent;filter:drop-shadow(0 1px 2px rgba(154,52,18,.7))}
+@keyframes genPlayPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.13)}}
+.gen-status{font-weight:950;color:#9a3412;font-size:18px;line-height:1.45;text-shadow:0 1px 0 #fff;margin:0}
+.gen-sub{font-weight:800;color:var(--muted);font-size:13px;line-height:1.5;margin:0}
+.gen-dots::after{content:"";animation:genDots 1.4s steps(4) infinite}
+@keyframes genDots{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
+.gen-bar{position:relative;display:block;width:100%;height:13px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,.72);border:1.5px solid rgba(245,158,11,.65);box-shadow:inset 0 2px 5px rgba(194,65,12,.25),0 4px 14px rgba(234,88,12,.28)}
+.gen-bar-fill{position:absolute;top:0;bottom:0;left:-42%;width:42%;border-radius:999px;background:linear-gradient(90deg,#fbbf24,#f97316 45%,#fff7ed 72%,#ea580c);box-shadow:0 0 16px rgba(249,115,22,.85);animation:genBarSlide 1.7s ease-in-out infinite}
+.gen-box.downloading .gen-bar-fill{animation-duration:.95s}
+@keyframes genBarSlide{0%{left:-42%}55%{left:58%}100%{left:102%}}
+.gen-box.done{border-color:rgba(22,163,74,.75)}
+.gen-box.failed{border-color:rgba(220,38,38,.7)}
+
+/* 0.1.11 final ultra premium loading: 140px crystal orb, bara glow,
+   orbit gole, behte rivers, steps dots, full chamakti bar. */
+.gen-box{background:linear-gradient(155deg,#fffefb,#fff7ed 18%,#fed7aa 40%,#fb923c 66%,#ea580c 88%,#fbbf24);background-size:300% 300%;animation:genFlow 8s ease infinite;border-radius:30px;box-shadow:0 0 0 4px rgba(255,194,31,.3),0 30px 68px rgba(185,58,6,.48),inset 0 1px 0 #fff,inset 0 -55px 80px rgba(154,52,18,.28)}
+@keyframes genFlow{0%,100%{background-position:0% 35%}50%{background-position:100% 65%}}
+.gen-waves{opacity:.8}
+.gen-waves path{stroke-width:3.4;stroke:#fff;filter:drop-shadow(0 0 7px rgba(255,255,255,.95))}
+.gen-waves path:nth-child(2){stroke:#fde68a}
+.gen-waves path:nth-child(4){stroke:#fdba74;animation-duration:3.1s}
+.gen-waves path:nth-child(5){stroke:#fff7ed;animation-duration:4.9s;animation-direction:reverse}
+.gen-logo-wrap{width:196px;height:196px}
+.gen-halo{position:absolute;inset:-26px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.98),rgba(253,224,171,.75) 42%,rgba(251,146,60,.4) 66%,transparent 78%);filter:blur(3px);animation:genGlow 2s ease-in-out infinite}
+.gen-logo-wrap img{width:140px;height:140px;border-radius:50%;background:radial-gradient(circle at 30% 24%,#fff,#fffbeb 30%,#fde68a 55%,#fb923c 82%,#c2410c);box-shadow:0 20px 46px rgba(154,52,18,.55),inset 0 10px 22px #fff,inset 0 -18px 28px rgba(154,52,18,.4),0 0 44px rgba(251,191,36,.75)}
+.gen-ring{border-width:6px;border-top-color:#fff;border-right-color:#fde68a;box-shadow:0 0 26px rgba(255,255,255,.85)}
+.gen-ring2{inset:15px;border-width:4px}
+.gen-orbit{position:absolute;inset:2px;animation:genSpin 3.4s linear infinite;z-index:3}
+.gen-orbit i{position:absolute;width:15px;height:15px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,#fbbf24 55%,#ea580c);box-shadow:0 0 18px #fff,0 0 10px rgba(251,191,36,.9)}
+.gen-orbit .o1{left:calc(50% - 7px);top:-5px}
+.gen-orbit .o2{right:0;bottom:20%}
+.gen-orbit .o3{left:0;bottom:16%}
+.gen-play{width:44px;height:44px;right:6px;bottom:8px;z-index:4}
+.gen-play::before{left:16px;top:12px;border-left-width:15px;border-top-width:10px;border-bottom-width:10px}
+.gen-status{font-size:20px}
+.gen-steps{display:flex;gap:9px}
+.gen-steps i{width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,.9);box-shadow:0 0 12px #fff;animation:genSpark 1.2s ease-in-out infinite}
+.gen-steps i:nth-child(2){animation-delay:.25s}.gen-steps i:nth-child(3){animation-delay:.5s}.gen-steps i:nth-child(4){animation-delay:.75s}
+.gen-bar{height:16px;background:rgba(255,255,255,.78)}
+.gen-bar-fill{background:linear-gradient(90deg,#9a3412,#f97316,#fbbf24,#fff,#fbbf24);background-size:200% 100%;box-shadow:0 0 20px rgba(251,191,36,.95)}
+.parallel-row{align-items:center;gap:10px;margin:10px 0}
+.parallel-row select{padding:9px 12px;border-radius:12px;border:2px solid rgba(245,158,11,.7);background:#fff7ed;font-weight:850;color:#9a3412}

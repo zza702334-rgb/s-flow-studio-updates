@@ -75,7 +75,10 @@ try {
   }
 } catch (e) { /* ghalat saved settings par default chalega */ }
 let toastTimer = null;
-let embeddedAccountId = null;
+let hiddenFlowAccountId = null;
+let generationBoxes = [];
+let generationBoxIndex = 0;
+let generationBoxTotal = 0;
 let batchSelected = new Set();
 let batchQueue = [];
 let batchRunning = false;
@@ -535,7 +538,7 @@ function renderAll() {
   renderRefreshCountdowns();
   renderLibrary();
   renderModelSelection();
-  renderEmbeddedFlow();
+  updateFlowBackendStatus();
   renderBatchControls();
   renderUpdate(state.updateStatus);
   updateActionButtons();
@@ -555,7 +558,6 @@ function updateActionButtons() {
   if (els.upscale2kBtn) els.upscale2kBtn.disabled = !hasVideo || upscaling;
   if (els.upscale4kBtn) els.upscale4kBtn.disabled = !hasVideo || upscaling;
   els.openFlowBtn.disabled = !sel;
-  if (els.reloadFlowBtn) els.reloadFlowBtn.disabled = !sel;
   if (els.openModelBtn) els.openModelBtn.disabled = !sel;
 }
 
@@ -624,7 +626,7 @@ async function refreshState() {
 async function selectAccount(id) {
   if (generatingVideo) { toast('Video ban rahi hai, account abhi mat badlo. Tayyar honay do.'); return; }
   state.selectedId = id;
-  renderAccounts(); renderEmbeddedFlow(); updateActionButtons();
+  renderAccounts(); updateFlowBackendStatus(); updateActionButtons();
   const result = await callBridge('selectAccount', null, id);
   if (result && typeof result === 'object') applyState(result);
   const sel = selectedAccount();
@@ -696,11 +698,9 @@ function renameAccount(acc, card) {
 async function deleteAccount(acc) {
   if (generatingVideo) { toast('Video ban rahi hai, account abhi delete mat karo.'); return; }
   if (!window.confirm('"' + acc.name + '" delete kar dein? Ye wapas nahi aayega.')) return;
-  if (embeddedAccountId === acc.id && els.embeddedFlowWrap) {
-    // Webview pehle band karo taake partition saaf honay ke baad login
-    // data dobara na ban jaye.
-    embeddedAccountId = null;
-    els.embeddedFlowWrap.innerHTML = '';
+  if (hiddenFlowAccountId === acc.id && els.hiddenFlowHost) {
+    hiddenFlowAccountId = null;
+    els.hiddenFlowHost.innerHTML = '';
   }
   const result = await callBridge('deleteAccount', () => {
     state.accounts = state.accounts.filter((a) => a.id !== acc.id);
@@ -732,7 +732,8 @@ async function addAccount() {
   if (result && typeof result === 'object') applyState(result);
   else if (bridge) await refreshState();
   else renderAll();
-  toast(name + ' add ho gaya');
+  toast(name + ' add ho gaya — Chrome mein Flow khul raha hai, wahan Gmail lagao');
+  // Chrome main process khud kholta hai (Add Account par direct Flow).
   } finally { addingAccount = false; }
 }
 
@@ -740,30 +741,39 @@ async function openFlowForSelected() {
   const sel = selectedAccount();
   if (!sel) { toast('Pehle ek account select karo'); return; }
   const result = await callBridge('openFlow', () => {
-    toast('Preview mode: asal app mein fallback Chrome khulega');
+    toast('Preview mode: asal app mein Chrome mein Flow khulega');
     return null;
   }, sel.id);
   if (bridge && !result) return;
   if (result && typeof result === 'object') applyState(result);
-  else if (bridge) { toast(sel.name + ' ka Flow bahar Chrome mein khul raha hai (fallback)'); await refreshState(); }
+  else if (bridge) { toast(sel.name + ' ka Flow Chrome mein khul raha hai — wahan Gmail lagao'); await refreshState(); }
   else renderAll();
 }
 
-function renderEmbeddedFlow() {
-  if (!els.embeddedFlowWrap) return;
+function updateFlowBackendStatus() {
+  if (!els.flowBackendStatus) return;
   const sel = selectedAccount();
   if (!sel) {
-    embeddedAccountId = null;
-    els.embeddedFlowWrap.innerHTML = '<div class="embedded-flow-empty">Pehle left side se ek Gmail account select karo.<br>Usi account ka Google Flow yahin khulega.</div>';
-    if (els.embeddedFlowStatus) els.embeddedFlowStatus.textContent = 'Koi account select nahi hai.';
-    return;
+    els.flowBackendStatus.textContent = 'Pehle ek account select karo. Video peeche backend mein banegi, Flow yahan nazar nahi aayega.';
+  } else if (sel.loginSaved || sel.running) {
+    els.flowBackendStatus.textContent = sel.name + ' connect hai (green light). Prompt likho, video peeche backend mein khud banegi.';
+  } else {
+    els.flowBackendStatus.textContent = sel.name + ' ka login baqi hai: "Chrome Mein Flow Kholo — Gmail Lagao" dabakar Gmail lagao, phir green light aa jayegi.';
   }
-  if (embeddedAccountId === sel.id && els.embeddedFlowWrap.firstChild) return;
-  embeddedAccountId = sel.id;
-  els.embeddedFlowWrap.innerHTML = '';
-  if (els.embeddedFlowStatus) {
-    els.embeddedFlowStatus.textContent = sel.name + ' ka Google Flow software ke andar load ho raha hai… Login bhi yahin hoga.';
+}
+
+/* Flow screen par NAHI dikhta: hidden webview screen se bahar peeche
+   chalta hai, sirf Video Banao par banta hai. Har account ki alag
+   persistent partition, login mehfooz rehta hai. */
+function ensureHiddenFlow() {
+  if (!els.hiddenFlowHost) return null;
+  const sel = selectedAccount();
+  if (!sel) { hiddenFlowAccountId = null; els.hiddenFlowHost.innerHTML = ''; return null; }
+  if (hiddenFlowAccountId === sel.id && els.hiddenFlowHost.firstChild) {
+    return els.hiddenFlowHost.firstChild;
   }
+  hiddenFlowAccountId = sel.id;
+  els.hiddenFlowHost.innerHTML = '';
   let view;
   if (bridge) {
     view = document.createElement('webview');
@@ -772,41 +782,91 @@ function renderEmbeddedFlow() {
     view.setAttribute('webpreferences', 'contextIsolation=yes,nodeIntegration=no,sandbox=yes');
   } else {
     view = document.createElement('iframe');
-    view.setAttribute('title', 'Google Flow preview');
+    view.setAttribute('title', 'Google Flow backend');
   }
   view.setAttribute('src', 'https://flow.google.com/?pli=1');
-  view.addEventListener('did-start-loading', () => {
-    if (els.embeddedFlowStatus) els.embeddedFlowStatus.textContent = sel.name + ' ka Flow load ho raha hai…';
-  });
-  view.addEventListener('did-finish-load', () => {
-    if (els.embeddedFlowStatus) els.embeddedFlowStatus.textContent = sel.name + ' ka Flow software ke andar khul gaya hai. Upar prompt likh kar Video Banao dabao, baaki sab khud hoga.';
-  });
   view.addEventListener('did-fail-load', (ev) => {
     if (ev && ev.errorCode === -3) return;
-    if (els.embeddedFlowStatus) els.embeddedFlowStatus.textContent = 'Flow andar load nahi ho saka' + (ev && ev.errorDescription ? ': ' + ev.errorDescription : '') + '. Internet check karke Dobara Load dabao, ya fallback Chrome use karo.';
+    if (els.flowBackendStatus) els.flowBackendStatus.textContent = 'Flow peeche load nahi ho saka' + (ev && ev.errorDescription ? ': ' + ev.errorDescription : '') + '. Internet check karke dobara Video Banao dabao.';
   });
-  view.addEventListener('page-title-updated', (ev) => {
-    const title = String((ev && ev.title) || '').toLowerCase();
-    if (title.includes('couldn') || title.includes('browser or app may not be secure')) {
-      if (els.embeddedFlowStatus) els.embeddedFlowStatus.textContent = 'Google ne embedded login rok diya hai. Is liye neeche Bahar Chrome Mein Kholo (Fallback) use karo; wahan login alag profile mein mehfooz rahega.';
-    }
-  });
-  els.embeddedFlowWrap.appendChild(view);
+  els.hiddenFlowHost.appendChild(view);
+  return view;
 }
+
+/* Generation loading boxes: har video ka apna khoobsurat video-size box.
+   Asal percent maloom nahi hota, is liye jhoota percent nahi — sirf
+   asal marhala likha aata hai. Tayyar video usi box mein chalti hai. */
+function createGenerationBoxes(prompts) {
+  generationBoxes = [];
+  if (!els.generationStage) return;
+  els.generationStage.innerHTML = '';
+  els.generationStage.hidden = false;
+  const ratio = selectedModelSettings && selectedModelSettings.aspect === '16:9'
+    ? 'ratio-16-9' : 'ratio-9-16';
+  prompts.forEach((prompt, i) => {
+    const box = document.createElement('div');
+    box.className = 'gen-box ' + ratio;
+    box.innerHTML = '<div class="gen-loading">'
+      + '<svg class="gen-waves" viewBox="0 0 400 400" preserveAspectRatio="none" aria-hidden="true">'
+      + '<path d="M-20 90 C 90 40, 180 140, 300 90 S 430 60, 440 90"/>'
+      + '<path d="M-20 300 C 90 250, 200 350, 310 300 S 430 270, 440 300"/>'
+      + '<path d="M-20 190 C 110 150, 230 230, 440 180"/>'
+      + '<path d="M-20 140 C 100 100, 220 190, 440 130"/>'
+      + '<path d="M-20 350 C 110 310, 240 390, 440 340"/></svg>'
+      + '<span class="gen-spark s1"></span><span class="gen-spark s2"></span>'
+      + '<span class="gen-spark s3"></span><span class="gen-spark s4"></span>'
+      + '<span class="gen-spark s5"></span><span class="gen-spark s6"></span>'
+      + '<div class="gen-inner">'
+      + '<span class="gen-logo-wrap"><span class="gen-halo"></span><span class="gen-ring"></span><span class="gen-ring2"></span>'
+      + '<span class="gen-orbit"><i class="o1"></i><i class="o2"></i><i class="o3"></i></span>'
+      + '<img src="../../assets/logo-spectacular.webp" alt="">'
+      + '<span class="gen-play"></span></span>'
+      + '<p class="gen-status">Video ' + (i + 1) + '/' + prompts.length + ' — intezar mein hai</p>'
+      + '<p class="gen-sub"></p>'
+      + '<span class="gen-steps"><i></i><i></i><i></i><i></i></span>'
+      + '<span class="gen-bar"><span class="gen-bar-fill"></span></span>'
+      + '</div></div>';
+    box.querySelector('.gen-sub').textContent = prompt.slice(0, 90);
+    els.generationStage.appendChild(box);
+    generationBoxes.push(box);
+  });
+}
+function setGenerationBox(i, status, cls) {
+  const box = generationBoxes[i];
+  if (!box) return;
+  if (cls) box.classList.add(cls);
+  box.classList.toggle('downloading', /download/i.test(status || ''));
+  const el = box.querySelector('.gen-status');
+  if (el) { el.textContent = status; el.classList.add('gen-dots'); }
+}
+function showVideoInGenerationBox(i, item) {
+  const box = generationBoxes[i];
+  if (!box || !item || !item.path) return;
+  box.classList.add('done');
+  box.innerHTML = '';
+  const vid = document.createElement('video');
+  vid.controls = true;
+  vid.autoplay = true;
+  vid.playsInline = true;
+  vid.src = pathToFileUrl(item.path);
+  box.appendChild(vid);
+  const playPromise = vid.play && vid.play();
+  if (playPromise && playPromise.catch) playPromise.catch(() => {});
+}
+
 async function generateVideoInsideFlow() {
-  const sel = selectedAccount();
-  if (!sel) { toast('Pehle ek account select karo'); return; }
+  const startSel = selectedAccount();
+  if (!startSel) { toast('Pehle ek account select karo'); return; }
   const rawPrompt = els.promptInput ? els.promptInput.value : '';
   const parsed = promptQueueApi
     ? promptQueueApi.parsePrompts(rawPrompt)
-    : { prompts: rawPrompt.trim() ? [rawPrompt.trim()] : [], truncated: false, max: 20 };
+    : { prompts: rawPrompt.trim() ? [rawPrompt.trim()] : [], truncated: false, max: 10 };
   const prompts = parsed.prompts;
   if (!prompts.length) { toast('Pehle prompt likho'); if (els.promptInput) els.promptInput.focus(); return; }
   if (generatingVideo) return;
-  renderEmbeddedFlow();
-  const view = els.embeddedFlowWrap && els.embeddedFlowWrap.firstChild;
-  if (!bridge || !view || typeof view.executeJavaScript !== 'function' || !automationApi) {
-    if (els.generateStatus) els.generateStatus.textContent = 'Preview mode hai: asal app mein settings khud apply hokar video yahin banegi.';
+  createGenerationBoxes(prompts);
+  if (!bridge || !automationApi) {
+    if (els.generateStatus) els.generateStatus.textContent = 'Preview mode hai: asal app mein videos peeche backend mein accounts par baneingi.';
     return;
   }
   generatingVideo = true;
@@ -814,95 +874,180 @@ async function generateVideoInsideFlow() {
   const summary = modelSettingsApi ? modelSettingsApi.summaryText(selectedFlowModel, selectedModelSettings) : '';
   const estimate = modelSettingsApi
     ? modelSettingsApi.estimateCredits(selectedFlowModel, selectedModelSettings) : 0;
-  const qText = (i, phase) => (promptQueueApi
-    ? promptQueueApi.queueStatusText(i, prompts.length, phase) : phase);
+  const concurrency = Math.min(3, Math.max(1,
+    Number(els.parallelSelect && els.parallelSelect.value) || 2));
+  generationBoxTotal = prompts.length;
   let doneCount = 0;
-  try {
-    if (parsed.truncated && els.generateStatus) {
-      els.generateStatus.textContent = 'Queue mein pehle ' + parsed.max + ' prompts liye gaye hain, baaki agli dafa.';
+  let stopReason = '';
+  const failedAccounts = new Set();
+  const busyAccounts = new Set();
+  const reserved = new Map();
+  let nextIndex = 0;
+  let webviewLock = Promise.resolve();
+  const label = (i, acc, phase) => 'Video ' + (i + 1) + '/' + prompts.length
+    + ' · ' + (acc ? acc.name : 'Account') + ' — ' + phase;
+  const say = (text) => { if (els.generateStatus) els.generateStatus.textContent = text; };
+
+  async function deduct(acc) {
+    const now = state.accounts.find((a) => a.id === acc.id) || acc;
+    if (estimate > 0 && now.credits > 0) {
+      await callBridge('adjustCredits', null, acc.id, -Math.min(estimate, now.credits));
+    } else {
+      await callBridge('markCreditUse', null, acc.id);
     }
-    // Prompts queue: ek ek karke video banti hai, download hoti hai,
-    // phir agli. Har video se pehle credits check; fail/credits kam
-    // par queue wahin rukti hai, wajah saaf aati hai.
-    for (let i = 0; i < prompts.length; i++) {
-      const prompt = prompts[i];
-      await refreshState();
-      const accNow = selectedAccount() || sel;
-      if (estimate > 0 && accNow.credits < estimate) {
-        if (els.generateStatus) els.generateStatus.textContent = qText(i,
-          'credits kam hain (' + accNow.credits + ', zaroorat andaza ' + estimate
-          + '), queue yahin ruk gayi hai. ' + doneCount + '/' + prompts.length
-          + ' videos ban gayin. Dusra account select karke baaki prompts phir chalao.');
-        toast('Credits kam, queue ruk gayi');
-        return;
+    await refreshState();
+  }
+
+  /* Ek video ek account par. Natija: ok / fail (agla account try) /
+     uncertain (sab rukna, double Generate nahi). */
+  async function runOne(i, prompt, acc) {
+    generationBoxIndex = i;
+    setGenerationBox(i, label(i, acc, 'prompt aur settings lag rahi hain'));
+    say(label(i, acc, acc.name + ' ke Chrome se peeche video ban rahi hai (' + summary
+      + '). Ek saath ' + concurrency + ' tak videos chalengi, har video alag account par.'));
+    if (bridge && typeof bridge.generateViaChrome === 'function') {
+      let outcome = null;
+      try {
+        outcome = await bridge.generateViaChrome({
+          accountId: acc.id, model: selectedFlowModel,
+          settings: selectedModelSettings, prompt,
+        });
+      } catch (e) { outcome = null; }
+      if (outcome && outcome.ok) {
+        await deduct(acc);
+        doneCount += 1;
+        if (state.library && state.library[0]) {
+          showVideoInGenerationBox(i, state.library[0]); selectVideo(state.library[0]);
+        }
+        say(label(i, acc, 'Video tayyar hai, Library mein aa gayi hai. '
+          + doneCount + '/' + prompts.length + ' ho gayin.'));
+        return { ok: true };
       }
-      // Flow load ho raha ho to khud intezar karo; user ko kuch na karna pare.
+      if (outcome && !outcome.fallback) {
+        if (outcome.uncertain) {
+          await callBridge('markCreditUse', null, acc.id);
+          return { ok: false, uncertain: true, error: outcome.error || 'Video confirm nahi hui.' };
+        }
+        return { ok: false, error: outcome.error || 'Video shuru nahi ho saki.' };
+      }
+      say(label(i, acc, 'Chrome wala raasta nahi chala, dusre backend se koshish ho rahi hai…'));
+    }
+    /* Hidden webview fallback: ek waqt mein ek hi (lock), account
+       select karke usi ki partition. */
+    const runWebview = async () => {
+      state.selectedId = acc.id;
+      const view = ensureHiddenFlow();
+      if (!view || typeof view.executeJavaScript !== 'function') {
+        return { ok: false, error: 'Backend Flow nahi khul saka.' };
+      }
       if (typeof view.isLoading === 'function') {
-        const loadDeadline = Date.now() + 45000;
-        while (view.isLoading() && Date.now() < loadDeadline) {
-          if (els.generateStatus) els.generateStatus.textContent = qText(i, sel.name + ' ka Flow load ho raha hai, khud intezar ho raha hai…');
+        const deadline = Date.now() + 45000;
+        while (view.isLoading() && Date.now() < deadline) {
+          say(label(i, acc, acc.name + ' ka Flow load ho raha hai, khud intezar ho raha hai…'));
           await new Promise((r) => setTimeout(r, 600));
         }
       }
-      if (els.generateStatus) els.generateStatus.textContent = qText(i, 'Settings khud apply ho rahi hain: ' + summary + ' …');
       let result;
       try {
-        const script = automationApi.scriptFor(selectedFlowModel, selectedModelSettings, prompt);
-        result = await view.executeJavaScript(script, true);
+        result = await view.executeJavaScript(
+          automationApi.scriptFor(selectedFlowModel, selectedModelSettings, prompt), true);
       } catch (err) {
-        if (els.generateStatus) els.generateStatus.textContent = qText(i,
-          'Automation ruk gayi: ' + (err && err.message ? err.message : err)
-          + '. Video confirm nahi hui, queue yahin ruk gayi hai. Dobara dabane se pehle neeche Flow panel dekh lo.');
-        return;
+        return { ok: false, uncertain: true, error: 'Automation ruk gayi: ' + (err && err.message ? err.message : err) };
       }
       if (!result || !result.ok) {
         if (result && result.uncertain) {
-          await callBridge('markCreditUse', null, sel.id);
+          await callBridge('markCreditUse', null, acc.id);
+          return { ok: false, uncertain: true, error: result.error || 'Video confirm nahi hui.' };
         }
-        if (els.generateStatus) els.generateStatus.textContent = qText(i,
-          ((result && result.error) || 'Video shuru nahi ho saki.')
-          + (prompts.length > 1 ? ' Queue yahin ruk gayi hai, ' + doneCount + '/' + prompts.length + ' videos ban gayin.' : ''));
-        toast('Video shuru nahi hui, wajah upar likhi hai');
-        return;
+        return { ok: false, error: (result && result.error) || 'Video shuru nahi ho saki.' };
       }
-      // Credits ka andaza ghata do (refresh timer ke liye use bhi mark).
-      const accAfter = selectedAccount() || sel;
-      if (estimate > 0 && accAfter.credits > 0) {
-        await callBridge('adjustCredits', null, sel.id, -Math.min(estimate, accAfter.credits));
-      } else {
-        await callBridge('markCreditUse', null, sel.id);
-      }
-      if (els.generateStatus) els.generateStatus.textContent = qText(i,
-        'Video ban rahi hai (' + summary + '). Tayyar hote hi download khud hokar Library mein aa jayegi'
-        + (i + 1 < prompts.length ? ', phir agli video khud shuru hogi.' : '.'));
-      toast(prompts.length > 1 ? 'Queue ' + (i + 1) + '/' + prompts.length + ' video banna shuru' : 'Video banna shuru ho gayi hai');
-      // Tayyar video ka download khud; queue mein agli tabhi jab ye aa jaye.
+      await deduct(acc);
+      setGenerationBox(i, label(i, acc, 'video ban rahi hai'));
       let dl = null;
       try {
         dl = await view.executeJavaScript(automationApi.downloadScriptFor(result.videosBefore), true);
       } catch (e) { dl = null; }
       if (!dl || !dl.ok) {
-        if (els.generateStatus) els.generateStatus.textContent = qText(i,
-          ((dl && dl.error) || 'Video tayyar honay par download khud nahi ho saka.')
-          + (prompts.length > 1 ? ' Queue yahin ruk gayi hai taake videos mix na hon, ' + doneCount + '/' + prompts.length + ' download ho gayin.' : ''));
-        return;
+        return { ok: false, uncertain: true,
+          error: (dl && dl.error) || 'Video bani lekin download khud nahi ho saka.' };
       }
       doneCount += 1;
+      setGenerationBox(i, label(i, acc, 'download ho rahi hai'));
       await refreshState();
-      if (els.generateStatus) els.generateStatus.textContent = qText(i,
-        'Video tayyar hai, Library mein aa gayi hai.'
-        + (i + 1 < prompts.length ? ' Agli video khud shuru ho rahi hai…' : ' Ab Upscale dabakar 2K ya 4K chuno.'));
+      if (state.library && state.library[0]) {
+        showVideoInGenerationBox(i, state.library[0]); selectVideo(state.library[0]);
+      }
+      say(label(i, acc, 'Video tayyar hai, Library mein aa gayi hai. '
+        + doneCount + '/' + prompts.length + ' ho gayin.'));
+      return { ok: true };
+    };
+    const chained = webviewLock.then(runWebview, runWebview);
+    webviewLock = chained.catch(() => {});
+    return chained;
+  }
+
+  async function worker() {
+    while (!stopReason && nextIndex < prompts.length) {
+      const i = nextIndex; nextIndex += 1;
+      let settled = false;
+      while (!settled && !stopReason) {
+        await refreshState();
+        const pool = promptQueueApi
+          ? promptQueueApi.orderedAccounts(state.accounts, startSel.id) : state.accounts;
+        const acc = pool.find((a) => !busyAccounts.has(a.id) && !failedAccounts.has(a.id)
+          && (a.loginSaved || a.running)
+          && (!(estimate > 0) || (a.credits - (reserved.get(a.id) || 0)) >= estimate));
+        if (!acc) {
+          if (busyAccounts.size) { await new Promise((r) => setTimeout(r, 700)); continue; }
+          stopReason = 'Credits/login wala account nahi bacha (har video andaza '
+            + estimate + ' credits). ' + doneCount + '/' + prompts.length
+            + ' videos ban gayin. Naya account add karke ya credits refresh ke baad baaki prompts chalao.';
+          setGenerationBox(i, 'Video ' + (i + 1) + '/' + prompts.length
+            + ' — credits/login wala account nahi bacha', 'failed');
+          break;
+        }
+        busyAccounts.add(acc.id);
+        reserved.set(acc.id, (reserved.get(acc.id) || 0) + estimate);
+        let r;
+        try { r = await runOne(i, prompts[i], acc); }
+        catch (e) { r = { ok: false, uncertain: true, error: String(e && e.message ? e.message : e) }; }
+        busyAccounts.delete(acc.id);
+        reserved.set(acc.id, Math.max(0, (reserved.get(acc.id) || 0) - estimate));
+        if (r && r.ok) { settled = true; }
+        else if (r && r.uncertain) {
+          stopReason = label(i, acc, r.error || 'Video confirm nahi hui.')
+            + ' Queue ruk gayi hai taake double Generate/credits na lagein. '
+            + doneCount + '/' + prompts.length + ' videos ban gayin.';
+          setGenerationBox(i, label(i, acc, 'video ruk gayi — wajah upar likhi hai'), 'failed');
+        } else {
+          failedAccounts.add(acc.id);
+          say(label(i, acc, (r && r.error) || 'Account fail ho gaya.')
+            + (/login/i.test((r && r.error) || '')
+              ? ' "Chrome Mein Flow Kholo — Gmail Lagao" dabakar is account ka Gmail lagao. Credits nahi kate.'
+              : '')
+            + ' Ye account chhod kar agle account se wahi video try ho rahi hai…');
+          setGenerationBox(i, label(i, acc, 'account fail, agla account try ho raha hai'));
+        }
+      }
     }
-    if (prompts.length > 1) toast('Queue mukammal: ' + doneCount + '/' + prompts.length + ' videos Library mein aa gayin');
+  }
+
+  try {
+    if (parsed.truncated) {
+      say('Queue mein pehle ' + parsed.max + ' prompts liye gaye hain, baaki agli dafa.');
+    }
+    await Promise.all(Array.from(
+      { length: Math.min(concurrency, prompts.length) }, () => worker()));
+    if (stopReason) { say(stopReason); toast('Queue ruk gayi, wajah upar likhi hai'); }
+    else if (doneCount === prompts.length) {
+      say('Saari ' + doneCount + '/' + prompts.length
+        + ' videos tayyar hain, Library mein aa gayin. Ab Upscale dabakar 2K ya 4K chuno.');
+      toast('Queue mukammal: ' + doneCount + '/' + prompts.length + ' videos ban gayin');
+    }
   } finally {
     generatingVideo = false;
     updateActionButtons();
   }
-}
-function reloadEmbeddedFlow() {
-  const view = els.embeddedFlowWrap && els.embeddedFlowWrap.firstChild;
-  if (view && typeof view.reload === 'function') view.reload();
-  else { embeddedAccountId = null; renderEmbeddedFlow(); }
 }
 function renderBatchControls() {
   const paths = state.library.map((item) => item.path);
@@ -1083,7 +1228,7 @@ async function showInFolder(path, label) {
 /* ---------- init ---------- */
 document.addEventListener('DOMContentLoaded', async () => {
   ['accountList', 'accountCount', 'selectedLabel', 'newAccountName', 'addAccountBtn',
-   'openFlowBtn', 'reloadFlowBtn', 'embeddedFlowWrap', 'embeddedFlowStatus', 'videoPlayer', 'playerEmpty', 'nowPlaying',
+   'openFlowBtn', 'hiddenFlowHost', 'flowBackendStatus', 'generationStage', 'videoPlayer', 'playerEmpty', 'nowPlaying',
    'upscaleBtn', 'cancelUpscaleBtn', 'upscaleProgressWrap', 'upscaleProgressBar',
    'upscaleProgressText', 'downloadOriginalBtn', 'download2kBtn', 'libraryList',
    'importBtn', 'updateStatus', 'updateDot', 'checkUpdateBtn', 'versionLabel', 'toast',
@@ -1092,7 +1237,7 @@ document.addEventListener('DOMContentLoaded', async () => {
    'totalCredits', 'totalAccounts', 'totalActive', 'appResetNote', 'refreshCountdown', 'openModelBtn',
    'durationOptions', 'resolutionOptions', 'modelSettingsSummary', 'promptSettingsSummary',
    'batchSelectAll', 'batchSelectedCount', 'batchUpscaleBtn', 'batchCancelBtn', 'batchProgressText',
-   'promptInput', 'generateVideoBtn', 'generateStatus', 'upscaleMenuBtn', 'upscaleOptions',
+   'promptInput', 'parallelSelect', 'generateVideoBtn', 'generateStatus', 'upscaleMenuBtn', 'upscaleOptions',
    'upscale2kBtn', 'upscale4kBtn', 'download4kBtn'
   ].forEach((id) => { els[id] = $(id); });
 
@@ -1114,12 +1259,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   if (els.upscale2kBtn) els.upscale2kBtn.addEventListener('click', () => startUpscaleTarget('2K'));
   if (els.upscale4kBtn) els.upscale4kBtn.addEventListener('click', () => startUpscaleTarget('4K'));
-  if (els.reloadFlowBtn) els.reloadFlowBtn.addEventListener('click', reloadEmbeddedFlow);
   if (els.openModelBtn) {
     els.openModelBtn.addEventListener('click', () => {
-      const panel = document.querySelector('.embedded-flow-panel');
+      const panel = document.querySelector('.prompt-panel');
       if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      renderEmbeddedFlow();
+      updateFlowBackendStatus();
     });
   }
   document.querySelectorAll('[data-model]').forEach((card) => card.addEventListener('click', () => selectFlowModel(card.getAttribute('data-model'))));
@@ -1224,6 +1368,23 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (bridge) {
     if (typeof bridge.onStateChanged === 'function') {
       try { bridge.onStateChanged((s) => applyState(s)); } catch (e) { /* ignore */ }
+    }
+    if (typeof bridge.onChromePhase === 'function') {
+      try {
+        bridge.onChromePhase(({ phase }) => {
+          const label = {
+            'chrome-launch': 'Chrome peeche khul raha hai',
+            'flow-load': 'Flow load ho raha hai',
+            automation: 'prompt aur settings lag rahi hain',
+            generating: 'video ban rahi hai',
+            downloading: 'download ho rahi hai',
+          }[phase];
+          if (label && generationBoxes[generationBoxIndex]) {
+            setGenerationBox(generationBoxIndex,
+              'Video ' + (generationBoxIndex + 1) + '/' + generationBoxTotal + ' — ' + label);
+          }
+        });
+      } catch (e) { /* ignore */ }
     }
     if (typeof bridge.onUpdateStatus === 'function') {
       try {
