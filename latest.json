@@ -1,16 +1,16 @@
 {
   "product": "S Flow Studio",
   "channel": "stable",
-  "version": "0.1.9",
+  "version": "0.1.11",
   "published": true,
   "notes": [
     "Fallback manifest: publish par version/size/sha512 naye installer se badalna lazmi hai."
   ],
   "download": {
-    "url": "https://github.com/zza702334-rgb/s-flow-studio-updates/releases/download/v0.1.9/S-Flow-Studio-Setup-0.1.9.exe",
-    "fileName": "S-Flow-Studio-Setup-0.1.9.exe",
-    "size": 184634472,
-    "sha512": "OnB0QZyEoEZH+ld3ScRWH78WNuDLDTnVF+n5IKHzdzYPMOsYjjzDktyIXbZ7fAUKsf9jzw3cvnpaNg+pQH5/lw=="
+    "url": "https://github.com/zza702334-rgb/s-flow-studio-updates/releases/download/v0.1.11/S-Flow-Studio-Setup-0.1.11.exe",
+    "fileName": "S-Flow-Studio-Setup-0.1.11.exe",
+    "size": 184641905,
+    "sha512": "OYKFKXL7qC8VmurDAGD6qWJhpkywNkPI+/eXDlsBK1YU9zU320Ntzj3LfGTNjvmvTtcHERKhBG9n+2Vyi1fOgA=="
   },
   "minimumVersion": "0.1.0",
   "mandatory": false
