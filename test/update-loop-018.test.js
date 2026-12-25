@@ -23,7 +23,7 @@ test('0.1.8: connect fail par ek retry, phir offline wajah ke saath, band honay 
     throw e;
   };
   const status = await updater.checkForUpdate({ fetchImpl, sleepImpl: async () => {} });
-  assert.equal(calls, 2, 'lamha-bhar hichki par ek dafa aur koshish');
+  assert.equal(calls, 3, '0.1.9: teeno server (workers.dev + GitHub + mirror) try hote hain');
   assert.equal(status.state, 'offline');
   assert.equal(status.connected, false);
   assert.match(status.message, /connect nahi ho saka/);
