@@ -58,6 +58,28 @@ if (!app) {
   const settingsFile = path.join(userDataDir, 'settings.json');
   const profilesDir = path.join(userDataDir, 'profiles');
   const updatesDir = path.join(userDataDir, 'updates');
+  const updateStateFile = path.join(userDataDir, 'update-state.json');
+
+  // 0.1.8 loop guard: kis version ki install koshish kab hui, ye yaad
+  // rehta hai. Install fail hokar app purane version par wapas khule to
+  // har dafa khud band hokar wahi koshish dobara nahi hogi.
+  function loadUpdateAttempt() {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(updateStateFile, 'utf8'));
+      if (parsed && typeof parsed.version === 'string' && Number.isFinite(parsed.at)) return parsed;
+    } catch (_) { /* pehli dafa */ }
+    return null;
+  }
+  function saveUpdateAttempt(attempt) {
+    try {
+      const tmpPath = `${updateStateFile}.tmp-${process.pid}`;
+      fs.writeFileSync(tmpPath, JSON.stringify(attempt), 'utf8');
+      fs.renameSync(tmpPath, updateStateFile);
+    } catch (_) { /* guard save na ho to app rukni nahi chahiye */ }
+  }
+  function clearUpdateAttempt() {
+    try { fs.unlinkSync(updateStateFile); } catch (_) { /* ignore */ }
+  }
 
   function resolveLibraryDir() {
     try {
@@ -303,7 +325,7 @@ if (!app) {
     if (typeof updateTimer.unref === 'function') updateTimer.unref();
   }
 
-  async function runUpdateCheck() {
+  async function runUpdateCheck({ force = false } = {}) {
     if (updateCheckInFlight) return { ...updateStatus };
     updateCheckInFlight = true;
     try {
@@ -323,10 +345,7 @@ if (!app) {
         // Offline: khamoshi se backoff retry, user ko tang nahi karna.
         const delay = updaterCore.nextRetryDelayMs(updateFailureCount);
         updateFailureCount += 1;
-        setUpdateStatus({
-          ...result,
-          message: 'Update server se connect nahi ho saka. Internet aate hi khud dobara check ho jayega.',
-        });
+        setUpdateStatus({ ...result });
         scheduleUpdateCheck(delay);
         return { ...updateStatus };
       }
@@ -334,9 +353,27 @@ if (!app) {
       updateFailureCount = 0;
 
       if (result.state !== 'available' || !result.download) {
+        clearUpdateAttempt();
         // Connected hai, server version maloom hai, koi update offer nahi
         // (published=false ya pehle se latest). Periodic recheck lagega.
         setUpdateStatus(result);
+        scheduleUpdateCheck(PERIODIC_CHECK_MS);
+        return { ...updateStatus };
+      }
+
+      // Loop guard: yehi version pehle try ho chuka ho aur app ab bhi
+      // purani ho to khud band hokar dobara koshish nahi hogi. App
+      // chalti rahegi, wajah screen par, Dobara Try se force hoga.
+      const attempt = loadUpdateAttempt();
+      const guard = updaterCore.decideAutoInstall({
+        attempt, version: result.version, force,
+      });
+      if (!guard.allowed) {
+        setUpdateStatus({
+          ...result,
+          state: 'error',
+          message: `Update ${result.version} pehle install karne ki koshish ho chuki hai lekin app ab bhi ${CURRENT_VERSION} par hai, is liye app ko dobara band nahi kiya jayega. App aaram se chalti rahegi; jab chahen "Dobara Try Karo" dabayen.`,
+        });
         scheduleUpdateCheck(PERIODIC_CHECK_MS);
         return { ...updateStatus };
       }
@@ -352,15 +389,30 @@ if (!app) {
       setUpdateStatus({ ...installResult, connected: true, serverVersion: result.serverVersion });
 
       if (installResult.state === 'installing') {
+        saveUpdateAttempt(updaterCore.nextAttemptRecord({
+          attempt: loadUpdateAttempt(), version: result.version,
+        }));
         // Wait-helper detached chal raha hai: wo is app ke PID ke band
         // honay ke baad hi installer chalata hai, is liye app foran normal
         // quit karti hai taake files unlock ho jayein. taskkill /T kabhi
         // nahi — normal quit hai.
-        setTimeout(() => app.quit(), 500);
+        setTimeout(() => app.quit(), 4000);
       } else {
         scheduleUpdateCheck(updaterCore.nextRetryDelayMs(updateFailureCount));
         updateFailureCount += 1;
       }
+      return { ...updateStatus };
+    } catch (err) {
+      // 0.1.8: update check ki koi bhi ghalti app band nahi karegi.
+      try {
+        setUpdateStatus({
+          state: 'error',
+          message: `Update check mein masla aaya (${String((err && err.message) || err).slice(0, 160)}). App band nahi hogi, aaram se chalti rahegi; kuch dair baad khud dobara check hoga.`,
+          connected: false,
+        });
+      } catch (_) { /* status bhi na lage to bhi app chalti rahe */ }
+      scheduleUpdateCheck(updaterCore.nextRetryDelayMs(updateFailureCount));
+      updateFailureCount += 1;
       return { ...updateStatus };
     } finally {
       updateCheckInFlight = false;
@@ -923,7 +975,7 @@ if (!app) {
 
     ipcMain.handle('sflow:check-update', async () => {
       updateFailureCount = 0;
-      return runUpdateCheck();
+      return runUpdateCheck({ force: true });
     });
   }
 
@@ -1019,6 +1071,17 @@ if (!app) {
   }
 
   // ---------------------------------------------------------------- boot
+  // 0.1.8: koi bhi achanak ghalti app ko khud band na kare; wajah log
+  // file mein likh jati hai taake masla pakra ja sake.
+  const crashLogFile = path.join(userDataDir, 'crash.log');
+  const logCrash = (kind, err) => {
+    try {
+      fs.appendFileSync(crashLogFile,
+        `${new Date().toISOString()} ${kind}: ${String((err && err.stack) || err).slice(0, 2000)}\n`, 'utf8');
+    } catch (_) { /* ignore */ }
+  };
+  process.on('uncaughtException', (err) => logCrash('uncaughtException', err));
+  process.on('unhandledRejection', (err) => logCrash('unhandledRejection', err));
   loadSettings();
   applyDailyResetIfNeeded();
   if (!accounts.some((a) => a.id === selectedId)) {
