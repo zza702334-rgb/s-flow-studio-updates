@@ -71,10 +71,12 @@ test('audit: renderer TDZ bug nahi, naam plumbing, status imaandari', () => {
   assert.match(app, /accounts: \[\], selectedId: null/);
 });
 
-test('audit: automation chip summary ko option nahi samajhti, create-project nahi dabati', () => {
+test('audit: automation chip summary ko option nahi samajhti, Generate project button nahi dabata', () => {
   const auto = read('src/core/flowAutomation.js');
   assert.match(auto, /isChipSummary/);
-  assert.match(auto, /!\/project\|new\//);
+  // 0.1.7: naya project khud khulta hai (credits nahi), lekin Generate
+  // wala button project/new/upgrade wala kabhi nahi hota.
+  assert.match(auto, /!\/project\|new\|upgrade\|subscribe\//);
 });
 
 test('audit: main popup sirf google domains, token plain save nahi', () => {
