@@ -8,7 +8,14 @@
    settings chip "Video · 720p · 4s crop_9_16 x1", model labels
    "Veo 3.1 - Lite" / "Omni 1.2 Flash", aspect crop_9_16/crop_16_9,
    duration 4s/6s/8s/10s ya Length slider, resolution 360p/720p,
-   prompt textbox, submit arrow_forward/Create/Generate. */
+   prompt textbox, submit arrow_forward/Create/Generate.
+   Asal UI (reference video): homepage 'Hi ... What should we create?',
+   homepage prompt 'Create an ad, short film, moodboard', Projects tab,
+   New project card, project ke andar neeche 'What do you want to
+   create?' prompt khana, settings chip mein Image/Video,
+   Frames/Ingredients, 16:9 / 9:16, 'Veo 3.1 - Lite [Lower Priority]',
+   4s/6s/8s, x1 aur 'x2 & x3 Upgrade'. Homepage wala prompt asal
+   project prompt NAHI hai; wahan rukna ghalti thi. */
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -130,23 +137,55 @@
             el.getAttribute && el.getAttribute('title'),
           ].join(' '));
           if (/search|filter|project name|title|rename|email|password/.test(hint)) return false;
+          // Homepage ka 'Create an ad, short film, moodboard' khana project
+          // prompt nahi hai; use chunna matlab settings kabhi nahi milengi.
+          if (/create an ad|short film, moodboard/.test(hint)) return false;
           return PROMPT_HINT.test(hint) || el.tagName === 'TEXTAREA'
             || (el.getAttribute && el.getAttribute('role') === 'textbox')
             || ce === 'true' || ce === 'plaintext-only' || ce === '';
         });
-      // Sab se bara khana asal prompt hota hai; chhote search/title nahi.
+      // 'What do you want to create?' wala project khana sab se pehle,
+      // phir sab se bara khana; chhote search/title nahi.
+      const projectHint = (el) => /what do you want to create/.test(norm([
+        el.getAttribute && el.getAttribute('placeholder'),
+        el.getAttribute && el.getAttribute('aria-label'),
+        el.getAttribute && el.getAttribute('data-placeholder'),
+      ].join(' '))) ? 1 : 0;
+      cands.sort((a, b) => projectHint(b) - projectHint(a));
       cands.sort((a, b) => {
+        if (projectHint(a) !== projectHint(b)) return projectHint(b) - projectHint(a);
         const ra = a.getBoundingClientRect ? a.getBoundingClientRect() : { width: 0, height: 0 };
         const rb = b.getBoundingClientRect ? b.getBoundingClientRect() : { width: 0, height: 0 };
         return (rb.width * rb.height) - (ra.width * ra.height);
       });
       return cands[0] || null;
     };
-    const safeEntryButton = () => findBy((t) => {
-      if (/generate|upgrade|subscribe|buy|credits|pricing|download|delete|share/.test(t)) return false;
-      return /new project|create project|naya project|create with flow|try flow|get started|start creating|open flow|add_2|add_circle|\+\s*new/.test(t)
-        || t === '+' || t === 'add';
-    });
+    const safeEntryButton = () => {
+      // Asal tartib: pehle New project card, na mile to Projects tab
+      // (homepage par ho to projects wahan milte hain), phir baaki entry.
+      const bad = /generate|upgrade|subscribe|buy|credits|pricing|download|delete|share/;
+      const newProject = findBy((t) => !bad.test(t)
+        && /new project|create project|naya project/.test(t));
+      if (newProject) return newProject;
+      // Card kabhi div/span hota hai button nahi: sab se chhota element
+      // jiska apna text 'New project' ho, wahi dabao.
+      const cardCands = queryAll('div,span,li')
+        .filter(visible)
+        .filter((el) => {
+          const own = norm(el.innerText || el.textContent);
+          return own.length <= 40 && /new project/.test(own) && !bad.test(own);
+        })
+        .sort((a, b) => norm(a.innerText || a.textContent).length
+          - norm(b.innerText || b.textContent).length);
+      if (cardCands[0]) return cardCands[0];
+      const projectsTab = findBy((t) => t === 'projects' || /(^|\s)projects(\s|$)/.test(t) && t.length <= 20);
+      if (projectsTab && !isSelected(projectsTab)) return projectsTab;
+      return findBy((t) => {
+        if (bad.test(t)) return false;
+        return /create with flow|try flow|get started|start creating|open flow|add_2|add_circle|\+\s*new/.test(t)
+          || t === '+' || t === 'add';
+      });
+    };
     let box = null;
     let entryClicks = 0;
     const deadline = Date.now() + (cfg.promptWaitMs || 90000);
@@ -163,7 +202,7 @@
         }
       } else {
         loginSeenAt = 0;
-        if (entryClicks < 4) {
+        if (entryClicks < 6) {
           const entry = safeEntryButton();
           if (entry) {
             entry.click();
@@ -205,6 +244,15 @@
         return fail('video-tab', 'Flow mein Video wala option select nahi ho saka.');
       }
     } else if (videoTab) steps.push('video-tab');
+
+    /* 3b. Frames mode (Ingredients reference tasveeron ke liye hai;
+       text prompt se video Frames mein banti hai) */
+    const framesBtn = findBy((t) => /(^|\s)frames(\s|$)/.test(t) && t.length <= 24);
+    if (framesBtn && !isSelected(framesBtn)) {
+      framesBtn.click();
+      await sleep(600);
+    }
+    if (framesBtn) steps.push('frames');
 
     /* 4. Model select */
     // Chip summary mein model naam ho to wo model option nahi hai.
@@ -293,6 +341,12 @@
       return fail('outputs', 'Flow mein ek video (x1) wala option nahi mila. Zyada credits katne se bachne ke liye video nahi banayi gayi, credits nahi kate.');
     }
     if (x1 && !isSelected(x1)) { x1.click(); await sleep(500); }
+    // 'x2 & x3 Upgrade' wala hissa kabhi nahi dabana; agar x2/x3 phir bhi
+    // selected nazar aaye to zyada credits se bachne ke liye ruk jao.
+    const multiSelected = findOption((t) => /(^|\s)x[2-9](\s|$)/.test(t) && !/upgrade/.test(t));
+    if (multiSelected && isSelected(multiSelected)) {
+      return fail('outputs', 'Flow mein x2/x3 selected hai aur x1 select nahi ho saka. Zyada credits katne se bachne ke liye video nahi banayi gayi, credits nahi kate.');
+    }
     if (x1) steps.push('outputs:x1');
 
     /* 9. Settings band karo, chip par summary verify karo */

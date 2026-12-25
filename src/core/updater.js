@@ -112,7 +112,8 @@ async function fetchManifest({
   try {
     const response = await fetchImpl(url, {
       signal: controller.signal,
-      headers: { accept: 'application/json' },
+      cache: 'no-store',
+      headers: { accept: 'application/json', 'cache-control': 'no-cache' },
     });
     if (!response || !response.ok) {
       throw new Error(`Update server ne jawab nahi diya (status ${response ? response.status : 'maloom nahi'}).`);
@@ -140,9 +141,18 @@ async function checkForUpdate({
   url = UPDATE_MANIFEST_URL,
   fetchImpl = globalThis.fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  sleepImpl = sleep,
 } = {}) {
   try {
-    const manifest = await fetchManifest({ url, fetchImpl, timeoutMs });
+    let manifest;
+    try {
+      manifest = await fetchManifest({ url, fetchImpl, timeoutMs });
+    } catch (firstErr) {
+      // Ek lamha-bhar ki network hichki par foran "connect nahi" na kaho:
+      // 2 second ruk kar ek dafa aur koshish, phir hi offline status.
+      await sleepImpl(2000);
+      manifest = await fetchManifest({ url, fetchImpl, timeoutMs });
+    }
     const decision = decideUpdate(manifest, currentVersion);
     if (decision.available) {
       return {
@@ -187,12 +197,15 @@ async function checkForUpdate({
       mandatory: false,
       download: null,
     };
-  } catch (_) {
+  } catch (err) {
     // Offline / server band — khamosh status, app aaram se chalti rahe,
-    // main process backoff retry schedule kar deta hai.
+    // main process backoff retry schedule kar deta hai. Connect fail par
+    // app BAND karna kabhi nahi hai, wajah saaf screen par aati hai.
+    const reason = describeDownloadError(err);
     return {
       state: 'offline',
-      message: 'Update server se connect nahi ho saka. Internet aate hi khud dobara check ho jayega.',
+      message: `Update server se connect nahi ho saka (${reason}). App band nahi hogi, aaram se chalti rahegi; internet aate hi khud dobara check ho jayega.`,
+
       percent: 0,
       mbDone: 0,
       mbTotal: 0,
@@ -446,27 +459,62 @@ async function downloadFile({
  * installer chalaye baghair ruk jata hai taake aadha install na ho.
  * Accounts/userData ko ye bilkul nahi chhoota.
  */
-function buildInstallHelperArgs(installerPath, pid) {
+function buildInstallHelperArgs(installerPath, pid, appExePath) {
   const safePath = String(installerPath).replace(/'/g, "''");
+  const safeExe = String(appExePath || '').replace(/'/g, "''");
   const safePid = Math.max(1, Math.trunc(Number(pid) || process.pid));
+  // 0.1.8: installer ke khatam honay ka intezar (-Wait), phir app khud
+  // wapas khulti hai. Pehle helper installer chala kar bhool jata tha,
+  // is liye app band hokar wapas nahi khulti thi. Wapas kholne ke
+  // ummeedwar: asal exe path, Desktop/Start Menu shortcut ka target
+  // (fallback folder mein install ho to shortcut wahi point karta hai),
+  // aur saath wali 'S Flow Studio*' folderon mein sab se nayi exe.
   const script = [
     `$deadline = (Get-Date).AddSeconds(120)`,
     `while ((Get-Process -Id ${safePid} -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }`,
     `if (Get-Process -Id ${safePid} -ErrorAction SilentlyContinue) { exit 2 }`,
     `Start-Sleep -Seconds 2`,
-    `Start-Process -FilePath '${safePath}' -ArgumentList '/S'`,
+    `$inst = Start-Process -FilePath '${safePath}' -ArgumentList '/S' -Wait -PassThru`,
+    `Start-Sleep -Seconds 2`,
+    `$cands = @()`,
+    `if ('${safeExe}') { $cands += '${safeExe}' }`,
+    `try { $sh = New-Object -ComObject WScript.Shell; foreach ($lnk in @("$env:USERPROFILE\Desktop\S Flow Studio.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\S Flow Studio.lnk")) { if (Test-Path $lnk) { $cands += $sh.CreateShortcut($lnk).TargetPath } } } catch {}`,
+    `if ('${safeExe}') { $parent = Split-Path (Split-Path '${safeExe}' -Parent) -Parent; if ($parent) { $cands += @(Get-ChildItem -Path $parent -Directory -Filter 'S Flow Studio*' -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'S Flow Studio.exe' }) } }`,
+    `$exe = $cands | Where-Object { $_ -and (Test-Path $_) } | Sort-Object { (Get-Item $_).LastWriteTime } -Descending | Select-Object -First 1`,
+    `if ($exe) { Start-Process -FilePath $exe }`,
   ].join('; ');
   return ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script];
+}
+
+/**
+ * Update loop guard (0.1.8): ek version ki install koshish ho chuki ho
+ * aur app phir bhi purane version par khule (install fail/fallback
+ * shortcut purana), to har dafa khud band hokar wahi koshish dobara
+ * nahi hogi. App chalti rahegi, wajah screen par hogi, aur user
+ * "Dobara Try Karo" dabaye to force se ek koshish phir hogi.
+ * attempt: { version, at (ms), count } | null
+ */
+const LOOP_GUARD_MS = 12 * 60 * 60 * 1000;
+function decideAutoInstall({ attempt, version, now = Date.now(), force = false } = {}) {
+  if (force) return { allowed: true, reason: 'force' };
+  if (!attempt || attempt.version !== version) return { allowed: true, reason: 'first-attempt' };
+  if (now - Number(attempt.at || 0) >= LOOP_GUARD_MS) return { allowed: true, reason: 'guard-expired' };
+  return { allowed: false, reason: 'loop-guard' };
+}
+function nextAttemptRecord({ attempt, version, now = Date.now() } = {}) {
+  const count = attempt && attempt.version === version ? Number(attempt.count || 0) + 1 : 1;
+  return { version, at: now, count };
 }
 
 /** Installer launch: Windows par wait-helper ke through, warna seedha /S. */
 function launchInstaller(installerPath, spawnImpl = spawn, {
   pid = process.pid,
   platform = process.platform,
+  appExePath = process.execPath,
 } = {}) {
   const isWindows = platform === 'win32';
   const child = isWindows
-    ? spawnImpl('powershell.exe', buildInstallHelperArgs(installerPath, pid), {
+    ? spawnImpl('powershell.exe', buildInstallHelperArgs(installerPath, pid, appExePath), {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
@@ -498,6 +546,7 @@ async function downloadAndInstallUpdate({
   sleepImpl,
   pid = process.pid,
   platform = process.platform,
+  appExePath = process.execPath,
 } = {}) {
   if (!download || !download.url) {
     return {
@@ -585,7 +634,7 @@ async function downloadAndInstallUpdate({
 
   if (launch) {
     try {
-      launchInstaller(destPath, spawnImpl, { pid, platform });
+      launchInstaller(destPath, spawnImpl, { pid, platform, appExePath });
     } catch (err) {
       return {
         state: 'error',
@@ -596,7 +645,7 @@ async function downloadAndInstallUpdate({
   }
   return {
     state: 'installing',
-    message: `Update ${version || ''} install ho raha hai. App band ho kar naye version mein khulegi.`.replace('  ', ' '),
+    message: `Update ${version || ''} install ho raha hai. App thodi dair band hokar naye version mein khud wapas khul jayegi, kuch na karein.`.replace('  ', ' '),
     percent: 100,
     mbDone: download.size ? mb(download.size) : 0,
     mbTotal: download.size ? mb(download.size) : 0,
@@ -621,5 +670,8 @@ module.exports = {
   downloadFile,
   buildInstallHelperArgs,
   launchInstaller,
+  LOOP_GUARD_MS,
+  decideAutoInstall,
+  nextAttemptRecord,
   downloadAndInstallUpdate,
 };
