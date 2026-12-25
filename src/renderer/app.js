@@ -805,6 +805,7 @@ async function generateVideoInsideFlow() {
         + ', zaroorat andaza ' + estimateNow + '). Phir bhi video banayein?')) {
     return;
   }
+  renderEmbeddedFlow();
   const view = els.embeddedFlowWrap && els.embeddedFlowWrap.firstChild;
   if (!bridge || !view || typeof view.executeJavaScript !== 'function' || !automationApi) {
     if (els.generateStatus) els.generateStatus.textContent = 'Preview mode hai: asal app mein settings khud apply hokar video yahin banegi.';
@@ -813,6 +814,15 @@ async function generateVideoInsideFlow() {
   generatingVideo = true;
   updateActionButtons();
   const summary = modelSettingsApi ? modelSettingsApi.summaryText(selectedFlowModel, selectedModelSettings) : '';
+  // Flow load ho raha ho to khud intezar karo; user ko kuch na karna pare.
+  // Automation bhi andar prompt/project ka lamba intezar karti hai.
+  if (typeof view.isLoading === 'function') {
+    const loadDeadline = Date.now() + 45000;
+    while (view.isLoading() && Date.now() < loadDeadline) {
+      if (els.generateStatus) els.generateStatus.textContent = sel.name + ' ka Flow load ho raha hai, khud intezar ho raha hai…';
+      await new Promise((r) => setTimeout(r, 600));
+    }
+  }
   if (els.generateStatus) els.generateStatus.textContent = 'Settings khud apply ho rahi hain: ' + summary + ' …';
   try {
     const script = automationApi.scriptFor(selectedFlowModel, selectedModelSettings, prompt);
