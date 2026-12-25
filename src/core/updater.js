@@ -22,6 +22,7 @@ const { spawn } = require('child_process');
 const {
   CURRENT_VERSION,
   UPDATE_MANIFEST_URL,
+  UPDATE_MANIFEST_URLS,
   decideUpdate,
 } = require('./version');
 
@@ -138,84 +139,71 @@ async function fetchManifest({
  */
 async function checkForUpdate({
   currentVersion = CURRENT_VERSION,
-  url = UPDATE_MANIFEST_URL,
+  url = null,
+  urls = null,
   fetchImpl = globalThis.fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   sleepImpl = sleep,
 } = {}) {
-  try {
+  // 0.1.9: ek server na mile to dusra, dusra na mile to teesra.
+  // Har source par timeout hai, galat jawab par bhi agla source.
+  // Koi bhi halat ho, ye function throw nahi karta aur app band
+  // karne ka koi ishara nahi deta — sirf status + wajah deta hai.
+  const sources = (urls && urls.length ? urls : (url ? [url] : UPDATE_MANIFEST_URLS))
+    .filter((u) => typeof u === 'string' && u.startsWith('https://'));
+  const failures = [];
+  for (let i = 0; i < sources.length; i += 1) {
     let manifest;
     try {
-      manifest = await fetchManifest({ url, fetchImpl, timeoutMs });
-    } catch (firstErr) {
-      // Ek lamha-bhar ki network hichki par foran "connect nahi" na kaho:
-      // 2 second ruk kar ek dafa aur koshish, phir hi offline status.
-      await sleepImpl(2000);
-      manifest = await fetchManifest({ url, fetchImpl, timeoutMs });
+      // eslint-disable-next-line no-await-in-loop
+      manifest = await fetchManifest({ url: sources[i], fetchImpl, timeoutMs });
+    } catch (err) {
+      failures.push(describeDownloadError(err));
+      // Ek lamha-bhar hichki: sirf aakhri source par ek retry.
+      if (i === sources.length - 1 && sources.length === 1) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await sleepImpl(2000);
+          // eslint-disable-next-line no-await-in-loop
+          manifest = await fetchManifest({ url: sources[i], fetchImpl, timeoutMs });
+        } catch (err2) { failures.push(describeDownloadError(err2)); continue; }
+      } else continue;
     }
     const decision = decideUpdate(manifest, currentVersion);
+    if (decision.reason === 'invalid-manifest' || decision.reason === 'no-download') {
+      failures.push('update ki maloomat sahi nahi aayi');
+      continue; // galat jawab: agla source try karo
+    }
+    const via = i === 0 ? '' : ' (dusre server se connect ho gaya)';
     if (decision.available) {
       return {
         state: 'available',
-        message: `Server se connect hai. ${decision.message}`,
-        percent: 0,
-        mbDone: 0,
+        message: `Server se connect hai${via}. ${decision.message}`,
+        percent: 0, mbDone: 0,
         mbTotal: decision.download.size ? mb(decision.download.size) : 0,
         version: decision.version,
         serverVersion: decision.serverVersion || decision.version,
-        connected: true,
-        mandatory: decision.mandatory === true,
-        download: decision.download,
+        connected: true, mandatory: decision.mandatory === true,
+        download: decision.download, sourceIndex: i,
       };
     }
-    if (decision.reason === 'invalid-manifest') {
-      return {
-        state: 'error',
-        message: 'Server se connect ho gaya lekin update ki maloomat sahi nahi aayi. Kuch dair baad dobara koshish hogi.',
-        percent: 0,
-        mbDone: 0,
-        mbTotal: 0,
-        version: null,
-        serverVersion: null,
-        connected: true,
-        mandatory: false,
-        download: null,
-      };
-    }
-    // published=false ya pehle se latest: connected, koi update offer nahi.
     return {
       state: 'connected',
-      message: decision.reason === 'not-published'
-        ? `Server se connect hai (server version ${decision.serverVersion}). Abhi koi naya update published nahi hai.`
-        : `Server se connect hai (server version ${decision.serverVersion}). ${decision.message}`,
-      percent: 0,
-      mbDone: 0,
-      mbTotal: 0,
+      message: (decision.reason === 'not-published'
+        ? `Server se connect hai${via} (server version ${decision.serverVersion}). Abhi koi naya update published nahi hai.`
+        : `Server se connect hai${via} (server version ${decision.serverVersion}). ${decision.message}`),
+      percent: 0, mbDone: 0, mbTotal: 0,
       version: decision.version,
       serverVersion: decision.serverVersion || decision.version,
-      connected: true,
-      mandatory: false,
-      download: null,
-    };
-  } catch (err) {
-    // Offline / server band — khamosh status, app aaram se chalti rahe,
-    // main process backoff retry schedule kar deta hai. Connect fail par
-    // app BAND karna kabhi nahi hai, wajah saaf screen par aati hai.
-    const reason = describeDownloadError(err);
-    return {
-      state: 'offline',
-      message: `Update server se connect nahi ho saka (${reason}). App band nahi hogi, aaram se chalti rahegi; internet aate hi khud dobara check ho jayega.`,
-
-      percent: 0,
-      mbDone: 0,
-      mbTotal: 0,
-      version: null,
-      serverVersion: null,
-      connected: false,
-      mandatory: false,
-      download: null,
+      connected: true, mandatory: false, download: null, sourceIndex: i,
     };
   }
+  return {
+    state: 'offline',
+    message: `Update server se connect nahi ho saka (${failures[0] || 'wajah maloom nahi'}). App band nahi hogi, aaram se chalti rahegi; internet aate hi khud dobara check ho jayega.`,
+    percent: 0, mbDone: 0, mbTotal: 0, version: null, serverVersion: null,
+    connected: false, mandatory: false, download: null, sourceIndex: -1,
+  };
 }
 
 /**

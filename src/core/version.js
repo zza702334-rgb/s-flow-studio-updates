@@ -7,8 +7,16 @@
  * Abhi published=false hai, is liye koi update offer nahi hoti.
  */
 
-const CURRENT_VERSION = '0.1.8';
+const CURRENT_VERSION = '0.1.9';
 const UPDATE_MANIFEST_URL = 'https://s-flow-studio-updates.zza702334.workers.dev/stable/latest.json';
+// 0.1.9 fallback: workers.dev kisi PC/ISP par na pohonche to wahi
+// manifest GitHub repo se, phir jsDelivr mirror se milega. Publish ke
+// waqt repo root mein latest.json (wahi manifest) lazmi rakhna hai.
+const UPDATE_MANIFEST_FALLBACK_URLS = [
+  'https://raw.githubusercontent.com/zza702334-rgb/s-flow-studio-updates/main/latest.json',
+  'https://cdn.jsdelivr.net/gh/zza702334-rgb/s-flow-studio-updates@main/latest.json',
+];
+const UPDATE_MANIFEST_URLS = [UPDATE_MANIFEST_URL, ...UPDATE_MANIFEST_FALLBACK_URLS];
 
 /** "1.2.3" / "v1.2" / "1.2.3-beta.1" parse karta hai; ghalat ho to null. */
 function parseVersion(value) {
@@ -211,6 +219,8 @@ function decideUpdate(rawManifest, currentVersion = CURRENT_VERSION) {
 module.exports = {
   CURRENT_VERSION,
   UPDATE_MANIFEST_URL,
+  UPDATE_MANIFEST_FALLBACK_URLS,
+  UPDATE_MANIFEST_URLS,
   parseVersion,
   isValidVersion,
   compareVersions,
