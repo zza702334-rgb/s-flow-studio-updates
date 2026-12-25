@@ -58,6 +58,7 @@ let upscaleOutputPath = null;
 let upscaleOutputs = { '2K': null, '4K': null };
 let generatingVideo = false;
 const automationApi = (typeof window !== 'undefined' && window.SFlowAutomation) || null;
+const promptQueueApi = (typeof window !== 'undefined' && window.SFlowPromptQueue) || null;
 let upscaling = false;
 let upscaleMode = 'server-2k';
 let selectedFlowModel = 'veo-3.1-lite';
@@ -795,16 +796,13 @@ function renderEmbeddedFlow() {
 async function generateVideoInsideFlow() {
   const sel = selectedAccount();
   if (!sel) { toast('Pehle ek account select karo'); return; }
-  const prompt = els.promptInput ? els.promptInput.value.trim() : '';
-  if (!prompt) { toast('Pehle prompt likho'); if (els.promptInput) els.promptInput.focus(); return; }
+  const rawPrompt = els.promptInput ? els.promptInput.value : '';
+  const parsed = promptQueueApi
+    ? promptQueueApi.parsePrompts(rawPrompt)
+    : { prompts: rawPrompt.trim() ? [rawPrompt.trim()] : [], truncated: false, max: 20 };
+  const prompts = parsed.prompts;
+  if (!prompts.length) { toast('Pehle prompt likho'); if (els.promptInput) els.promptInput.focus(); return; }
   if (generatingVideo) return;
-  const estimateNow = modelSettingsApi
-    ? modelSettingsApi.estimateCredits(selectedFlowModel, selectedModelSettings) : 0;
-  if (estimateNow > 0 && sel.credits < estimateNow
-      && !window.confirm(sel.name + ' ke credits kam lag rahe hain (' + sel.credits
-        + ', zaroorat andaza ' + estimateNow + '). Phir bhi video banayein?')) {
-    return;
-  }
   renderEmbeddedFlow();
   const view = els.embeddedFlowWrap && els.embeddedFlowWrap.firstChild;
   if (!bridge || !view || typeof view.executeJavaScript !== 'function' || !automationApi) {
@@ -814,51 +812,88 @@ async function generateVideoInsideFlow() {
   generatingVideo = true;
   updateActionButtons();
   const summary = modelSettingsApi ? modelSettingsApi.summaryText(selectedFlowModel, selectedModelSettings) : '';
-  // Flow load ho raha ho to khud intezar karo; user ko kuch na karna pare.
-  // Automation bhi andar prompt/project ka lamba intezar karti hai.
-  if (typeof view.isLoading === 'function') {
-    const loadDeadline = Date.now() + 45000;
-    while (view.isLoading() && Date.now() < loadDeadline) {
-      if (els.generateStatus) els.generateStatus.textContent = sel.name + ' ka Flow load ho raha hai, khud intezar ho raha hai…';
-      await new Promise((r) => setTimeout(r, 600));
-    }
-  }
-  if (els.generateStatus) els.generateStatus.textContent = 'Settings khud apply ho rahi hain: ' + summary + ' …';
+  const estimate = modelSettingsApi
+    ? modelSettingsApi.estimateCredits(selectedFlowModel, selectedModelSettings) : 0;
+  const qText = (i, phase) => (promptQueueApi
+    ? promptQueueApi.queueStatusText(i, prompts.length, phase) : phase);
+  let doneCount = 0;
   try {
-    const script = automationApi.scriptFor(selectedFlowModel, selectedModelSettings, prompt);
-    const result = await view.executeJavaScript(script, true);
-    if (!result || !result.ok) {
-      if (result && result.uncertain) {
-        // Generate dab gaya tha, credits kat sakte hain: use mark kar do
-        // taake refresh timer sahi andaza dikhaye.
+    if (parsed.truncated && els.generateStatus) {
+      els.generateStatus.textContent = 'Queue mein pehle ' + parsed.max + ' prompts liye gaye hain, baaki agli dafa.';
+    }
+    // Prompts queue: ek ek karke video banti hai, download hoti hai,
+    // phir agli. Har video se pehle credits check; fail/credits kam
+    // par queue wahin rukti hai, wajah saaf aati hai.
+    for (let i = 0; i < prompts.length; i++) {
+      const prompt = prompts[i];
+      await refreshState();
+      const accNow = selectedAccount() || sel;
+      if (estimate > 0 && accNow.credits < estimate) {
+        if (els.generateStatus) els.generateStatus.textContent = qText(i,
+          'credits kam hain (' + accNow.credits + ', zaroorat andaza ' + estimate
+          + '), queue yahin ruk gayi hai. ' + doneCount + '/' + prompts.length
+          + ' videos ban gayin. Dusra account select karke baaki prompts phir chalao.');
+        toast('Credits kam, queue ruk gayi');
+        return;
+      }
+      // Flow load ho raha ho to khud intezar karo; user ko kuch na karna pare.
+      if (typeof view.isLoading === 'function') {
+        const loadDeadline = Date.now() + 45000;
+        while (view.isLoading() && Date.now() < loadDeadline) {
+          if (els.generateStatus) els.generateStatus.textContent = qText(i, sel.name + ' ka Flow load ho raha hai, khud intezar ho raha hai…');
+          await new Promise((r) => setTimeout(r, 600));
+        }
+      }
+      if (els.generateStatus) els.generateStatus.textContent = qText(i, 'Settings khud apply ho rahi hain: ' + summary + ' …');
+      let result;
+      try {
+        const script = automationApi.scriptFor(selectedFlowModel, selectedModelSettings, prompt);
+        result = await view.executeJavaScript(script, true);
+      } catch (err) {
+        if (els.generateStatus) els.generateStatus.textContent = qText(i,
+          'Automation ruk gayi: ' + (err && err.message ? err.message : err)
+          + '. Video confirm nahi hui, queue yahin ruk gayi hai. Dobara dabane se pehle neeche Flow panel dekh lo.');
+        return;
+      }
+      if (!result || !result.ok) {
+        if (result && result.uncertain) {
+          await callBridge('markCreditUse', null, sel.id);
+        }
+        if (els.generateStatus) els.generateStatus.textContent = qText(i,
+          ((result && result.error) || 'Video shuru nahi ho saki.')
+          + (prompts.length > 1 ? ' Queue yahin ruk gayi hai, ' + doneCount + '/' + prompts.length + ' videos ban gayin.' : ''));
+        toast('Video shuru nahi hui, wajah upar likhi hai');
+        return;
+      }
+      // Credits ka andaza ghata do (refresh timer ke liye use bhi mark).
+      const accAfter = selectedAccount() || sel;
+      if (estimate > 0 && accAfter.credits > 0) {
+        await callBridge('adjustCredits', null, sel.id, -Math.min(estimate, accAfter.credits));
+      } else {
         await callBridge('markCreditUse', null, sel.id);
       }
-      if (els.generateStatus) els.generateStatus.textContent = (result && result.error) || 'Video shuru nahi ho saki. Neeche Flow panel dekh kar dobara try karo.';
-      toast('Video shuru nahi hui, wajah upar likhi hai');
-      return;
+      if (els.generateStatus) els.generateStatus.textContent = qText(i,
+        'Video ban rahi hai (' + summary + '). Tayyar hote hi download khud hokar Library mein aa jayegi'
+        + (i + 1 < prompts.length ? ', phir agli video khud shuru hogi.' : '.'));
+      toast(prompts.length > 1 ? 'Queue ' + (i + 1) + '/' + prompts.length + ' video banna shuru' : 'Video banna shuru ho gayi hai');
+      // Tayyar video ka download khud; queue mein agli tabhi jab ye aa jaye.
+      let dl = null;
+      try {
+        dl = await view.executeJavaScript(automationApi.downloadScriptFor(result.videosBefore), true);
+      } catch (e) { dl = null; }
+      if (!dl || !dl.ok) {
+        if (els.generateStatus) els.generateStatus.textContent = qText(i,
+          ((dl && dl.error) || 'Video tayyar honay par download khud nahi ho saka.')
+          + (prompts.length > 1 ? ' Queue yahin ruk gayi hai taake videos mix na hon, ' + doneCount + '/' + prompts.length + ' download ho gayin.' : ''));
+        return;
+      }
+      doneCount += 1;
+      await refreshState();
+      if (els.generateStatus) els.generateStatus.textContent = qText(i,
+        'Video tayyar hai, Library mein aa gayi hai.'
+        + (i + 1 < prompts.length ? ' Agli video khud shuru ho rahi hai…' : ' Ab Upscale dabakar 2K ya 4K chuno.'));
     }
-    // Credits ka andaza ghata do aur use mark ho jayega (refresh timer ke liye).
-    const estimate = modelSettingsApi
-      ? modelSettingsApi.estimateCredits(selectedFlowModel, selectedModelSettings) : 0;
-    if (estimate > 0 && sel.credits > 0) {
-      await callBridge('adjustCredits', null, sel.id, -Math.min(estimate, sel.credits));
-    } else {
-      await callBridge('markCreditUse', null, sel.id);
-    }
-    if (els.generateStatus) els.generateStatus.textContent = 'Video ban rahi hai (' + summary + '). Tayyar hote hi download khud hokar Library mein aa jayegi.';
-    toast('Video banna shuru ho gayi hai');
-    /* Tayyar video ka download khud dabao; file Library mein save hoti hai */
-    view.executeJavaScript(automationApi.downloadScriptFor(result.videosBefore), true)
-      .then(async (dl) => {
-        if (dl && dl.ok) {
-          if (els.generateStatus) els.generateStatus.textContent = 'Video tayyar hai, Library mein aa gayi hai. Ab Upscale dabakar 2K ya 4K chuno.';
-          await refreshState();
-        } else if (els.generateStatus) {
-          els.generateStatus.textContent = (dl && dl.error) || 'Video tayyar honay par download khud nahi ho saka.';
-        }
-      }).catch(() => {});
-  } catch (err) {
-    if (els.generateStatus) els.generateStatus.textContent = 'Automation ruk gayi: ' + (err && err.message ? err.message : err) + '. Video confirm nahi hui, dobara dabane se pehle neeche Flow panel dekh lo.';
+    if (prompts.length > 1) toast('Queue mukammal: ' + doneCount + '/' + prompts.length + ' videos Library mein aa gayin');
   } finally {
     generatingVideo = false;
     updateActionButtons();

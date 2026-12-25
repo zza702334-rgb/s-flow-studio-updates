@@ -159,8 +159,8 @@
         <span id="selectedLabel" class="pill pill-gold"></span>
       </div>
       <p id="promptSettingsSummary" class="settings-summary prompt-settings-summary" role="status"></p>
-      <label class="prompt-label" for="promptInput">Prompt likho</label>
-      <textarea id="promptInput" placeholder="Video ka prompt yahan likho… masalan: ek billi bagh mein khel rahi hai, subah ki roshni"></textarea>
+      <label class="prompt-label" for="promptInput">Prompt likho — zyada videos ke liye ek line mein ek prompt (queue ek ek karke khud banayegi)</label>
+      <textarea id="promptInput" placeholder="Video ka prompt yahan likho… masalan: ek billi bagh mein khel rahi hai, subah ki roshni&#10;Dusri video ka prompt dusri line mein, teesri teesri line mein — queue ek ek karke khud banayegi aur download karegi"></textarea>
       <div class="btn-row generate-row">
         <button type="button" id="generateVideoBtn" class="btn btn-primary btn-big">&#10022; Video Banao</button>
         <span class="generate-note">Settings, prompt aur Generate — sab khud hoga. Flow mein kuch select nahi karna.</span>
@@ -254,6 +254,7 @@
 
 <script src="../core/modelSettings.js"></script>
 <script src="../core/flowAutomation.js"></script>
+<script src="../core/promptQueue.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
