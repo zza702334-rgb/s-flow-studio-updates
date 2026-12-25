@@ -90,7 +90,7 @@ test('published naya version + download: update available', () => {
       url: 'https://example.com/S-Flow-Studio-Setup-0.2.0.exe',
       fileName: 'S-Flow-Studio-Setup-0.2.0.exe',
       size: 12345,
-      sha512: 'abc',
+      sha512: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==',
     },
   };
   const decision = version.decideUpdate(manifest, '0.1.0');
@@ -142,7 +142,7 @@ test('verifyDownload: size + sha512 dono check', () => {
   assert.equal(updater.verifyDownload(file, { size: data.length, sha512 }).ok, true);
   assert.equal(updater.verifyDownload(file, { size: 999, sha512 }).ok, false);
   assert.equal(updater.verifyDownload(file, { size: data.length, sha512: 'ghalat' }).ok, false);
-  assert.equal(updater.verifyDownload(file, {}).ok, true);
+  assert.equal(updater.verifyDownload(file, {}).ok, false); // 0.1.6: size+sha512 lazmi
 });
 
 test('downloadAndInstall: progress MB/percent, verify, silent /S launch', async () => {
@@ -259,10 +259,10 @@ test('0.1.2: NSIS installer purani app band honay ka intezar karta hai', () => {
   assert.match(nsh, /Sleep 2000/);
   assert.ok(!/taskkill/i.test(nsh.replace(/;.*$/gm, '')));
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.1.5');
+  assert.equal(pkg.version, '0.1.6');
   // Accounts/userData uninstall par delete nahi hota.
   assert.equal(pkg.build.nsis.deleteAppDataOnUninstall, false);
-  assert.equal(version.CURRENT_VERSION, '0.1.5');
+  assert.equal(version.CURRENT_VERSION, '0.1.6');
 });
 
 test('0.1.3: NSIS purani folder khud retry-clean karta hai, uninstall fail par bhi aage badhta hai', () => {
@@ -279,8 +279,9 @@ test('0.1.3: NSIS purani folder khud retry-clean karta hai, uninstall fail par b
   // Uninstaller na mile (aadhi install) to aage badho; exe gayab ho to install jaari
   assert.match(nsh, /IfErrors 0 sflow_check_result/);
   assert.match(nsh, /FileExists.*S Flow Studio\.exe/);
-  // Kill kabhi nahi, userData kabhi nahi
-  assert.ok(!/taskkill|Stop-Process/i.test(nsh.replace(/;.*$/gm, '')));
+  // taskkill kabhi nahi, userData kabhi nahi (0.1.6 mein sirf purane
+  // folder ke PIDs Stop-Process se band hote hain, alag test mein hai)
+  assert.ok(!/taskkill/i.test(nsh.replace(/;.*$/gm, '')));
   assert.ok(!/Roaming|APPDATA.*RMDir|RMDir.*APPDATA/i.test(nsh.replace(/;.*$/gm, '')));
 });
 
@@ -305,9 +306,59 @@ test('0.1.5: preflight pehle, purani app backup mein, nayi pakki honay par hi de
   // customCheckAppRunning ke andar purani folder par RMDir nahi
   const checkBody = nsh.split('!macro customCheckAppRunning')[1].split('!macro customUnInstallCheck')[0];
   assert.ok(!/RMDir/.test(checkBody.replace(/;.*$/gm, '')), 'purani folder pehle delete nahi honi chahiye');
-  // Kill/userData hifazat barqarar
-  assert.ok(!/taskkill|Stop-Process/i.test(code));
+  // taskkill/userData hifazat barqarar
+  assert.ok(!/taskkill/i.test(code));
   assert.ok(!/Roaming|APPDATA.*RMDir|RMDir.*APPDATA/i.test(code));
+});
+
+test('0.1.6: lock par rukna nahi — processes band, nayi folder fallback, https+sha512 lazmi', async () => {
+  const nsh = fs.readFileSync(path.join(__dirname, '..', 'build', 'installer.nsh'), 'utf8');
+  const code = nsh.replace(/;.*$/gm, '');
+  // Sirf install folder ke processes, installer/parent excluded, /T nahi
+  assert.match(nsh, /!macro sflowCloseProcesses/);
+  assert.match(nsh, /ExecutablePath\.StartsWith/);
+  assert.match(nsh, /CloseMainWindow/);
+  assert.match(nsh, /Stop-Process -Id/);
+  assert.match(nsh, /ParentProcessId/);
+  assert.ok(!/taskkill/i.test(code));
+  // Rename fail -> nayi folder fallback, rukne wala Quit/MessageBox nahi
+  assert.match(nsh, /!macro sflowPickFallback/);
+  assert.match(nsh, /-0\.1\.6/);
+  assert.match(nsh, /StrCpy \$INSTDIR \$R7/);
+  assert.match(nsh, /StrCpy \$appExe/);
+  assert.ok(!/Purani S Flow Studio files abhi band nahi ho sakin/.test(nsh));
+  const checkBody = nsh.split('!macro customCheckAppRunning')[1].split('!macro customUnInstallCheck')[0];
+  assert.ok(!/Quit/.test(checkBody.replace(/;.*$/gm, '')), 'lock par installer rukna nahi chahiye');
+  // Purana uninstaller fallback mein raaste se hata, fail par wapas
+  assert.match(nsh, /DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\.*UNINSTALL_APP_KEY.*UninstallString/);
+  assert.match(nsh, /sflowRestoreOldUninstaller/);
+  // customUnInstallCheck fallback mein hamesha jaari
+  const unCheck = nsh.split('!macro customUnInstallCheck')[1].split('!macroend')[0];
+  assert.match(unCheck, /sflowFallback == "1"/);
+  assert.ok(!/Quit/.test(unCheck.replace(/;.*$/gm, '')));
+  // Accounts/userData kabhi nahi
+  assert.ok(!/Roaming|APPDATA.*RMDir|RMDir.*APPDATA/i.test(code));
+
+  // Manifest sakhti: http / bina size / bina sha512 update offer nahi
+  const base = {
+    version: '9.9.9', published: true,
+    download: { url: 'https://example.com/a.exe', fileName: 'a.exe', size: 10, sha512: 'A'.repeat(86) + '==' },
+  };
+  assert.equal(version.decideUpdate(base, '0.1.6').available, true);
+  assert.equal(version.decideUpdate({ ...base, download: { ...base.download, url: 'http://example.com/a.exe' } }, '0.1.6').available, false);
+  assert.equal(version.decideUpdate({ ...base, download: { ...base.download, size: null } }, '0.1.6').available, false);
+  assert.equal(version.decideUpdate({ ...base, download: { ...base.download, sha512: null } }, '0.1.6').available, false);
+  assert.equal(version.decideUpdate({ ...base, download: { ...base.download, sha512: 'abc' } }, '0.1.6').available, false);
+  // downloadAndInstall bhi http/bina sha512 par mana kare, fetch na ho
+  let fetched = false;
+  const bad = await updater.downloadAndInstallUpdate({
+    download: { url: 'http://example.com/a.exe', fileName: 'a.exe', size: 10, sha512: 'A'.repeat(86) + '==' },
+    version: '9.9.9', destDir: tmpDir(),
+    fetchImpl: async () => { fetched = true; throw new Error('fetch nahi hona chahiye'); },
+    spawnImpl: () => { throw new Error('spawn nahi hona chahiye'); },
+  });
+  assert.equal(bad.state, 'error');
+  assert.equal(fetched, false);
 });
 
 function streamResponse(chunks, { status = 200, headers = {} } = {}) {
@@ -395,7 +446,7 @@ test('0.1.4: server Range na mane (200) to saaf shuru se, file kharab nahi', asy
 test('0.1.4: download fail par asal wajah screen message mein, .part mehfooz', async () => {
   const dir = tmpDir();
   const result = await updater.downloadAndInstallUpdate({
-    download: { url: 'https://example.com/setup.exe', fileName: 'setup.exe', size: 10000, sha512: null },
+    download: { url: 'https://example.com/setup.exe', fileName: 'setup.exe', size: 10000, sha512: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==' },
     version: '0.1.4', destDir: dir,
     fetchImpl: async () => { const e = new Error('getaddrinfo ENOTFOUND example.com'); e.code = 'ENOTFOUND'; throw e; },
     spawnImpl: () => { throw new Error('spawn nahi hona chahiye'); },
