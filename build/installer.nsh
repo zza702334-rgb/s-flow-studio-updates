@@ -1,4 +1,16 @@
-; S Flow Studio — installer safety (0.1.5)
+; S Flow Studio — installer safety (0.1.6)
+;
+; 0.1.6 (user ki sakht shart: lock par rukna qabool nahi, install
+; har haal mein ho jaye): purani folder Rename na ho sake to
+; installer rukta NAHI — pehle install folder se chal rahe purane
+; processes band kiye jate hain (sirf wahi PIDs, installer khud aur
+; us ka parent kabhi nahi, taskkill /T kabhi nahi), phir bhi lock
+; rahe to nayi alag folder (S Flow Studio-0.1.6, zaroorat par -2,
+; -3...) mein install hota hai, shortcut/registry wahi point karte
+; hain, purana uninstaller raaste se hata diya jata hai taake wo
+; error dialog na de, aur purani folder nayi install pakki honay
+; ke baad saaf karne ki koshish hoti hai (na saaf ho to wahin reh
+; jati hai, accounts/login Roaming mein mehfooz).
 ;
 ; Naya masla (0.1.4, user screenshot): "Extract: error writing to file
 ; C:\Users\...\AppData\Local\Temp\nsiXXXX.tmp\WinShell.dll" — aur
@@ -58,25 +70,23 @@
 !ifndef BUILD_UNINSTALLER
 Var /GLOBAL sflowBackupDir
 Var /GLOBAL sflowOldDir
+Var /GLOBAL sflowFallback
+Var /GLOBAL sflowInstLocked
+Var /GLOBAL sflowOldUninstallString
 !endif
 
-; --- Madadgar: $R8 wali folder se chalne walay processes ka intezar.
-;     TAG har insertion ke liye alag (label takrao na ho).
-!macro sflowWaitProcesses TAG
+; --- Madadgar: $R8 wali folder se chal rahe purane processes band
+;     karo — pehle narmi se (CloseMainWindow), phir sirf unhi PIDs
+;     ko Stop-Process -Force. Installer khud (PowerShell ka parent)
+;     aur PowerShell khud kabhi band nahi hote. taskkill /T kabhi
+;     nahi. TAG har insertion ke liye alag (label takrao na ho).
+!macro sflowCloseProcesses TAG
   System::Call 'kernel32::SetEnvironmentVariable(t "SFLOW_OLD_DIR", t r8)'
-  StrCpy $R6 0
-  ${TAG}_wait_loop:
-    nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$d = $$env:SFLOW_OLD_DIR; if (@(Get-CimInstance Win32_Process | Where-Object { ($$_.Path -and $$_.Path.StartsWith($$d, 'CurrentCultureIgnoreCase')) -or $$_.Name -eq 'S Flow Studio.exe' }).Count -gt 0) { exit 1 } else { exit 0 }$\""
-    Pop $0
-    Pop $1
-    IntCmp $0 0 ${TAG}_processes_gone
-    IntOp $R6 $R6 + 1
-    IntCmp $R6 120 ${TAG}_processes_gone ${TAG}_wait_sleep ${TAG}_processes_gone
-  ${TAG}_wait_sleep:
-    Sleep 1000
-    Goto ${TAG}_wait_loop
-  ${TAG}_processes_gone:
-    Sleep 2000
+  nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$d = $$env:SFLOW_OLD_DIR; if (-not $$d.EndsWith('\')) { $$d = $$d + '\' }; $$ex = @($$PID); $$me = Get-CimInstance Win32_Process -Filter $\"ProcessId=$$PID$\" -ErrorAction SilentlyContinue; if ($$me -and $$me.ParentProcessId) { $$ex += [int]$$me.ParentProcessId }; function Targets { @(Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$d, 'CurrentCultureIgnoreCase') -and $$ex -notcontains [int]$$_.ProcessId }) }; $$t = Targets; foreach ($$x in $$t) { try { $$g = Get-Process -Id $$x.ProcessId -ErrorAction Stop; if ($$g.MainWindowHandle -ne 0) { [void]$$g.CloseMainWindow() } } catch {} }; for ($$i = 0; $$i -lt 16 -and (Targets).Count -gt 0; $$i++) { Start-Sleep -Milliseconds 500 }; $$t = Targets; foreach ($$x in $$t) { Stop-Process -Id $$x.ProcessId -Force -ErrorAction SilentlyContinue }; for ($$i = 0; $$i -lt 20 -and (Targets).Count -gt 0; $$i++) { Start-Sleep -Milliseconds 500 }; $$n = (Targets).Count; Write-Output $$n; if ($$n -gt 0) { exit 1 } else { exit 0 }$\""
+  Pop $0
+  Pop $1
+  DetailPrint "Purani folder ke band na honay walay processes baqi: $1"
+  Sleep 1000
 !macroend
 
 ; --- Madadgar: guard — $R8 lambi path ho aur "S Flow Studio" par
@@ -154,8 +164,12 @@ Var /GLOBAL sflowOldDir
     Sleep 1000
     Goto ${TAG}_inst_test
   ${TAG}_inst_fail:
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Install wali jagah mein file nahi likhi ja rahi. Antivirus rok raha ho sakta hai ya folder band hai. Computer restart karke Retry dabayen. Cancel karne par purani S Flow Studio aur aap ke accounts bilkul mehfooz rahenge." /SD IDCANCEL IDRETRY ${TAG}_preflight_start
-    Quit
+    ; Rukna nahi: purani folder band/lock hai to nayi folder fallback
+    ; install section mein khud chun li jayegi.
+    StrCpy $sflowInstLocked "1"
+    DetailPrint "Purani install folder band hai, nayi folder mein install hoga."
+    Goto ${TAG}_inst_locked
+  ${TAG}_inst_locked:
   ${TAG}_inst_ok:
     Delete "$INSTDIR\sflow-preflight.tmp"
     ; 4) WinShell plugin pehle hi extract karwa lo (be-zarar call):
@@ -209,11 +223,67 @@ Var /GLOBAL sflowOldDir
   ${endif}
 !macroend
 
+; --- Nayi alag folder fallback: $R8 purani folder band/lock ho to
+;     saath wali nayi folder chun lo jo khaali ho aur likhi ja sake.
+;     $INSTDIR wahi ho jata hai, shortcut/registry wahi point karte
+;     hain. Rukna kabhi nahi — 99 tak naam try hote hain.
+!macro sflowPickFallback TAG
+  StrCpy $R6 1
+  ${TAG}_pick_loop:
+    ${if} $R6 == 1
+      StrCpy $R7 "$R8-0.1.6"
+    ${else}
+      StrCpy $R7 "$R8-0.1.6-$R6"
+    ${endif}
+    IfFileExists "$R7\*.*" ${TAG}_pick_next ${TAG}_pick_try
+  ${TAG}_pick_try:
+    CreateDirectory "$R7"
+    ClearErrors
+    FileOpen $2 "$R7\sflow-preflight.tmp" w
+    IfErrors ${TAG}_pick_next
+    FileWrite $2 "sflow"
+    FileClose $2
+    IfFileExists "$R7\sflow-preflight.tmp" ${TAG}_pick_ok ${TAG}_pick_next
+  ${TAG}_pick_next:
+    IntOp $R6 $R6 + 1
+    IntCmp $R6 99 ${TAG}_pick_last ${TAG}_pick_loop ${TAG}_pick_last
+  ${TAG}_pick_last:
+    StrCpy $R7 "$R8-0.1.6-$R6"
+    CreateDirectory "$R7"
+  ${TAG}_pick_ok:
+    Delete "$R7\sflow-preflight.tmp"
+    StrCpy $INSTDIR $R7
+    StrCpy $appExe "$INSTDIR\S Flow Studio.exe"
+    StrCpy $sflowFallback "1"
+    DetailPrint "Purani folder band thi, is liye nayi folder mein install ho raha hai: $INSTDIR"
+!macroend
+
+; --- Purana uninstaller raaste se hatao (fallback mein): warna wo
+;     band folder par error dialog dega. Asal string mehfooz rakho
+;     taake install fail ho to wapas lag jaye; nayi install apni
+;     registry khud likhti hai. Accounts/userData nahi chhoota.
+!ifndef BUILD_UNINSTALLER
+!macro sflowDisableOldUninstaller TAG
+  ReadRegStr $sflowOldUninstallString HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}" UninstallString
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}" UninstallString
+  DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}" UninstallString
+!macroend
+
+!macro sflowRestoreOldUninstaller TAG
+  StrCmp $sflowOldUninstallString "" ${TAG}_restore_skip
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}" UninstallString $sflowOldUninstallString
+  ${TAG}_restore_skip:
+!macroend
+!endif
+
 ; A. Sab se pehle: pichli nakami ki bahaali, app band honay ka
 ;    intezar, phir preflight. Kuch delete nahi hota.
 !macro customInit
   StrCpy $sflowBackupDir ""
   StrCpy $sflowOldDir ""
+  StrCpy $sflowFallback ""
+  StrCpy $sflowInstLocked ""
+  StrCpy $sflowOldUninstallString ""
   ReadRegStr $R8 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
   ${if} $R8 != ""
   ${andIfNot} ${FileExists} "$R8\S Flow Studio.exe"
@@ -229,13 +299,10 @@ Var /GLOBAL sflowOldDir
     Pop $1
     IntCmp $0 0 sflow_init_closed
     IntOp $R9 $R9 + 1
-    IntCmp $R9 90 sflow_init_timeout sflow_init_sleep sflow_init_timeout
+    IntCmp $R9 15 sflow_init_closed sflow_init_sleep sflow_init_closed
   sflow_init_sleep:
     Sleep 1000
     Goto sflow_init_wait
-  sflow_init_timeout:
-    MessageBox MB_OK|MB_ICONEXCLAMATION "S Flow Studio abhi khula hai. Pehle S Flow Studio band karein, phir installer dobara chalayen. Aap ke accounts aur login mehfooz rahenge." /SD IDOK
-    Quit
   sflow_init_closed:
     Sleep 2000
     !insertmacro sflowPreflight sflowinitpf
@@ -267,15 +334,32 @@ Var /GLOBAL sflowOldDir
       StrCpy $R8 $INSTDIR
     ${endif}
     StrCpy $sflowOldDir $R8
-    !insertmacro sflowWaitProcesses sflowcheck
+    ; Purani folder se chal rahe processes pehle band karo (sirf wahi)
+    !insertmacro sflowCloseProcesses sflowcheck
     ${ifNot} ${FileExists} "$R8\*.*"
       ${if} ${FileExists} "$R8.sflow-old\S Flow Studio.exe"
         StrCpy $sflowBackupDir "$R8.sflow-old"
       ${endif}
       Goto sflow_backup_done
     ${endif}
+    ; User ne khud nayi jagah chuni hai: wahi install karo, purana
+    ; uninstaller error na de is liye raaste se hata do.
+    ${if} $INSTDIR != $R8
+      StrCpy $sflowFallback "1"
+      !insertmacro sflowDisableOldUninstaller sflowchecknew
+      Goto sflow_backup_done
+    ${endif}
+    ; Preflight mein purani folder likhi hi nahi gayi: seedha nayi folder
+    ${if} $sflowInstLocked == "1"
+      !insertmacro sflowPickFallback sflowchecklock
+      !insertmacro sflowDisableOldUninstaller sflowchecklock2
+      Goto sflow_backup_done
+    ${endif}
     !insertmacro sflowGuardOldDir sflowcheckg
     ${if} $0 != "ok"
+      ; Naam aam wala nahi: rename ka risk nahi, nayi folder fallback
+      !insertmacro sflowPickFallback sflowcheckguard
+      !insertmacro sflowDisableOldUninstaller sflowcheckguard2
       Goto sflow_backup_done
     ${endif}
     StrCpy $sflowBackupDir "$R8.sflow-old"
@@ -293,23 +377,36 @@ Var /GLOBAL sflowOldDir
       IfFileExists "$sflowBackupDir\S Flow Studio.exe" sflow_backup_done sflow_backup_retry
       IfFileExists "$R8\*.*" sflow_backup_retry sflow_backup_done
     sflow_backup_retry:
+      ; Har chand second baad processes dobara band karke try karo
       IntOp $R6 $R6 + 1
-      IntCmp $R6 60 sflow_backup_fail sflow_backup_sleep sflow_backup_fail
+      IntCmp $R6 20 sflow_backup_fallback sflow_backup_sleep sflow_backup_fallback
     sflow_backup_sleep:
       Sleep 1000
+      IntOp $R7 $R6 % 5
+      IntCmp $R7 0 sflow_backup_reclose sflow_backup_loop sflow_backup_loop
+    sflow_backup_reclose:
+      !insertmacro sflowCloseProcesses sflowcheckre
       Goto sflow_backup_loop
-    sflow_backup_fail:
-      MessageBox MB_OK|MB_ICONEXCLAMATION "Purani S Flow Studio files abhi band nahi ho sakin, is liye install rok di gayi hai aur purani app wahin mehfooz hai. S Flow Studio poori tarah band karke, computer restart karke phir installer chalayen. Aap ke accounts aur login mehfooz rahenge." /SD IDOK
-      SetErrorLevel 2
-      Quit
+    sflow_backup_fallback:
+      ; Lock phir bhi hai: RUKNA NAHI — nayi alag folder mein install.
+      ; Purani folder wahin mehfooz, nayi pakki honay par saaf hogi.
+      StrCpy $sflowBackupDir ""
+      !insertmacro sflowPickFallback sflowcheckfb
+      !insertmacro sflowDisableOldUninstaller sflowcheckfb2
     sflow_backup_done:
-      DetailPrint "Purani S Flow Studio backup mein mehfooz hai."
+      DetailPrint "Install jaari hai."
   !endif
 !macroend
 
 ; C. Purana uninstaller fail ho jaye to jaanch: backup ban chuka ho
 ;    ya purani exe jagah par na ho to install jaari; warna ruko.
 !macro customUnInstallCheck
+  ; Fallback (nayi folder) mein purana uninstaller jo bhi kahe,
+  ; install jaari rahegi — error dialog kabhi nahi.
+  ${if} $sflowFallback == "1"
+    ClearErrors
+    Return
+  ${endif}
   IfErrors 0 sflow_check_result
     ClearErrors
     Return
@@ -319,15 +416,17 @@ Var /GLOBAL sflowOldDir
     ${endif}
     ReadRegStr $R8 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
     ${if} $R8 == ""
-      StrCpy $R8 $INSTDIR
+      StrCpy $R8 $sflowOldDir
     ${endif}
     ${ifNot} ${FileExists} "$R8\S Flow Studio.exe"
       DetailPrint "Purani files backup mein hain, install jaari hai."
       Return
     ${endif}
-    MessageBox MB_OK|MB_ICONEXCLAMATION "Purani S Flow Studio files abhi band nahi ho sakin, is liye install rok di gayi hai aur purani app wahin mehfooz hai. S Flow Studio poori tarah band karke, computer restart karke phir installer chalayen. Aap ke accounts aur login mehfooz rahenge." /SD IDOK
-    SetErrorLevel 2
-    Quit
+    ; Aakhri raasta bhi rukna nahi: abhi nayi folder chun kar wahi
+    ; install karo (files abhi nikalni hain, $INSTDIR badal sakta hai).
+    !insertmacro sflowCloseProcesses sflowchecklast
+    !insertmacro sflowPickFallback sflowchecklast2
+    ClearErrors
 !macroend
 
 ; D. Nayi files lagne ke baad: exe pakki ho to backup delete,
@@ -335,6 +434,41 @@ Var /GLOBAL sflowOldDir
 !macro customInstall
   ${if} ${FileExists} "$INSTDIR\S Flow Studio.exe"
     !insertmacro sflowDeleteBackup sflowinstall
+    ${if} $sflowFallback == "1"
+    ${andIf} $sflowOldDir != ""
+    ${andIf} $sflowOldDir != $INSTDIR
+    ${andIf} ${FileExists} "$sflowOldDir\*.*"
+      ; Nayi install pakki hai, ab purani band folder saaf karne ki
+      ; koshish: processes band, folder backup mein rename, phir
+      ; delete; lock files alag alag rename karke dobara delete.
+      ; Na saaf ho to wahin reh jaye — nayi app chalti rahegi.
+      StrLen $R7 $sflowOldDir
+      IntCmp $R7 20 sflow_old_skip sflow_old_skip sflow_old_clean
+      sflow_old_clean:
+      StrCpy $R8 $sflowOldDir
+      !insertmacro sflowCloseProcesses sflowinstallold
+      StrCpy $sflowBackupDir "$sflowOldDir.sflow-old"
+      StrCpy $R6 1
+      sflow_old_name_loop:
+        IfFileExists "$sflowBackupDir\*.*" 0 sflow_old_rename
+        IntOp $R6 $R6 + 1
+        StrCpy $sflowBackupDir "$sflowOldDir.sflow-old-$R6"
+        IntCmp $R6 10 sflow_old_rename sflow_old_name_loop sflow_old_rename
+      sflow_old_rename:
+        ClearErrors
+        Rename "$sflowOldDir" "$sflowBackupDir"
+        IfFileExists "$sflowBackupDir\*.*" sflow_old_delete sflow_old_files
+      sflow_old_files:
+        System::Call 'kernel32::SetEnvironmentVariable(t "SFLOW_OLD_DIR", t "$sflowOldDir")'
+        nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$d = $$env:SFLOW_OLD_DIR; Get-ChildItem -LiteralPath $$d -Force -ErrorAction SilentlyContinue | ForEach-Object { try { Rename-Item -LiteralPath $$_.FullName -NewName ($$_.Name + '.sflow-locked') -ErrorAction Stop } catch {} }; exit 0$\""
+        Pop $0
+        Pop $1
+        StrCpy $sflowBackupDir $sflowOldDir
+      sflow_old_delete:
+        !insertmacro sflowDeleteBackup sflowinstallold2
+        StrCpy $sflowBackupDir ""
+      sflow_old_skip:
+    ${endif}
     ${if} $sflowOldDir != ""
     ${andIf} ${FileExists} "$sflowOldDir.sflow-old\*.*"
       StrCpy $sflowBackupDir "$sflowOldDir.sflow-old"
@@ -351,6 +485,10 @@ Var /GLOBAL sflowOldDir
 ;    Nayi exe ban chuki ho to nayi hi rakho, backup saaf karo.
 !ifndef BUILD_UNINSTALLER
 Function .onInstFailed
+  ${if} $sflowFallback == "1"
+  ${andIfNot} ${FileExists} "$INSTDIR\S Flow Studio.exe"
+    !insertmacro sflowRestoreOldUninstaller sflowfailedreg
+  ${endif}
   ${if} $sflowBackupDir != ""
     ${if} ${FileExists} "$INSTDIR\S Flow Studio.exe"
       !insertmacro sflowDeleteBackup sflowfailed
