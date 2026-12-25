@@ -267,6 +267,62 @@ async function generateViaChrome(opts) {
   }
 }
 
+/**
+ * Flow page ki halat se login ka faisla (pure, testable).
+ * Pakka connect sirf tab jab Flow khula ho aur sign-in wala khana na ho.
+ */
+function classifyFlowPage({ url = '', text = '' } = {}) {
+  const u = String(url).toLowerCase();
+  const body = String(text).toLowerCase();
+  if (u.includes('accounts.google.com')) {
+    return { state: 'login-baqi', connected: false, label: 'Login baqi hai — Chrome mein Gmail lagao' };
+  }
+  if (!u.includes('flow.google.com')) {
+    return { state: 'unknown', connected: false, label: 'Chrome khula hai, Flow ki halat pakki nahi' };
+  }
+  if (/sign in|log in|email or phone|browser may not be secure/.test(body)
+    && !/new project|what do you want to create|projects/.test(body)) {
+    return { state: 'login-baqi', connected: false, label: 'Login baqi hai — Chrome mein Gmail lagao' };
+  }
+  if (/new project|what do you want to create|projects|create an ad/.test(body)) {
+    return { state: 'connected', connected: true, label: 'Connect hai — Flow mein login pakka hai' };
+  }
+  return { state: 'unknown', connected: false, label: 'Flow khula hai, login pakka check ho raha hai' };
+}
+
+/**
+ * Account wale Chrome se asal connect check (CDP). Chrome band ho ya
+ * port na mile to jhooti green nahi — state 'chrome-band' aata hai.
+ */
+async function probeAccountConnection({ accountId, fetchImpl = fetch, WebSocketImpl } = {}) {
+  const port = debugPortForAccount(accountId);
+  let targets;
+  try { targets = await listTargets(port, fetchImpl); } catch (_) {
+    return { state: 'chrome-band', connected: false, chromeOpen: false,
+      label: 'Chrome band hai' };
+  }
+  const target = pickFlowTarget(targets);
+  if (!target) {
+    return { state: 'unknown', connected: false, chromeOpen: true,
+      label: 'Chrome khula hai, Flow tab nahi mila' };
+  }
+  if (/accounts\.google\.com/.test(target.url || '')) {
+    return { ...classifyFlowPage({ url: target.url }), chromeOpen: true };
+  }
+  let client = null;
+  try {
+    client = await createCdpClient(target.webSocketDebuggerUrl, WebSocketImpl);
+    const text = await client.evaluate(
+      'document.body ? document.body.innerText.slice(0, 4000) : ""');
+    return { ...classifyFlowPage({ url: target.url, text }), chromeOpen: true };
+  } catch (_) {
+    return { state: 'unknown', connected: false, chromeOpen: true,
+      label: 'Chrome khula hai, login pakka check nahi ho saka' };
+  } finally {
+    if (client) client.close();
+  }
+}
+
 module.exports = {
   debugPortForAccount,
   buildHiddenLaunchArgs,
@@ -277,4 +333,6 @@ module.exports = {
   librarySnapshot,
   waitForNewLibraryFile,
   generateViaChrome,
+  classifyFlowPage,
+  probeAccountConnection,
 };

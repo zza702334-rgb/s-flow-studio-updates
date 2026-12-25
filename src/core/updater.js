@@ -125,6 +125,15 @@ async function fetchManifest({
   }
 }
 
+/** Kis server se connect hua — screen par saaf naam dikhega. */
+function sourceNameFor(url, index) {
+  const u = String(url || '');
+  if (u.includes('workers.dev')) return 'Cloudflare server';
+  if (u.includes('raw.githubusercontent.com')) return 'GitHub server';
+  if (u.includes('jsdelivr')) return 'jsDelivr server';
+  return index === 0 ? 'Update server' : `Backup server ${index + 1}`;
+}
+
 /**
  * Update check — kabhi throw nahi karta, hamesha status object deta hai:
  * { state, message, percent, mbDone, mbTotal, version, serverVersion,
@@ -174,7 +183,8 @@ async function checkForUpdate({
       failures.push('update ki maloomat sahi nahi aayi');
       continue; // galat jawab: agla source try karo
     }
-    const via = i === 0 ? '' : ' (dusre server se connect ho gaya)';
+    const sourceName = sourceNameFor(sources[i], i);
+    const via = i === 0 ? ` (${sourceName})` : ` (dusre server ${sourceName} se connect ho gaya)`;
     if (decision.available) {
       return {
         state: 'available',
@@ -184,7 +194,8 @@ async function checkForUpdate({
         version: decision.version,
         serverVersion: decision.serverVersion || decision.version,
         connected: true, mandatory: decision.mandatory === true,
-        download: decision.download, sourceIndex: i,
+        download: decision.download, sourceIndex: i, sourceName,
+        lastCheckedAt: new Date().toISOString(),
       };
     }
     return {
@@ -195,14 +206,16 @@ async function checkForUpdate({
       percent: 0, mbDone: 0, mbTotal: 0,
       version: decision.version,
       serverVersion: decision.serverVersion || decision.version,
-      connected: true, mandatory: false, download: null, sourceIndex: i,
+      connected: true, mandatory: false, download: null, sourceIndex: i, sourceName,
+      lastCheckedAt: new Date().toISOString(),
     };
   }
   return {
     state: 'offline',
     message: `Update server se connect nahi ho saka (${failures[0] || 'wajah maloom nahi'}). App band nahi hogi, aaram se chalti rahegi; internet aate hi khud dobara check ho jayega.`,
     percent: 0, mbDone: 0, mbTotal: 0, version: null, serverVersion: null,
-    connected: false, mandatory: false, download: null, sourceIndex: -1,
+    connected: false, mandatory: false, download: null, sourceIndex: -1, sourceName: null,
+    lastCheckedAt: new Date().toISOString(),
   };
 }
 
@@ -447,10 +460,16 @@ async function downloadFile({
  * installer chalaye baghair ruk jata hai taake aadha install na ho.
  * Accounts/userData ko ye bilkul nahi chhoota.
  */
-function buildInstallHelperArgs(installerPath, pid, appExePath) {
+function buildInstallHelperArgs(installerPath, pid, appExePath, logPath) {
   const safePath = String(installerPath).replace(/'/g, "''");
   const safeExe = String(appExePath || '').replace(/'/g, "''");
   const safePid = Math.max(1, Math.trunc(Number(pid) || process.pid));
+  const safeLog = String(logPath || '').replace(/'/g, "''");
+  // 0.1.12: helper har marhala JSON log mein likhta hai taake install
+  // fail ho to agli dafa asal wajah screen par aaye, andaza nahi.
+  const logFn = safeLog
+    ? `$logPath = '${safeLog}'; function WriteLog($stage, $code, $exe) { try { @{ stage = $stage; installerExitCode = $code; relaunchedExe = $exe; at = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress | Set-Content -LiteralPath $logPath -Encoding UTF8 } catch {} }`
+    : `function WriteLog($stage, $code, $exe) {}`;
   // 0.1.8: installer ke khatam honay ka intezar (-Wait), phir app khud
   // wapas khulti hai. Pehle helper installer chala kar bhool jata tha,
   // is liye app band hokar wapas nahi khulti thi. Wapas kholne ke
@@ -458,18 +477,20 @@ function buildInstallHelperArgs(installerPath, pid, appExePath) {
   // (fallback folder mein install ho to shortcut wahi point karta hai),
   // aur saath wali 'S Flow Studio*' folderon mein sab se nayi exe.
   const script = [
+    logFn,
+    `WriteLog 'waiting-app-close' $null $null`,
     `$deadline = (Get-Date).AddSeconds(120)`,
     `while ((Get-Process -Id ${safePid} -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }`,
-    `if (Get-Process -Id ${safePid} -ErrorAction SilentlyContinue) { exit 2 }`,
+    `if (Get-Process -Id ${safePid} -ErrorAction SilentlyContinue) { WriteLog 'app-still-running' 2 $null; exit 2 }`,
     `Start-Sleep -Seconds 2`,
-    `$inst = Start-Process -FilePath '${safePath}' -ArgumentList '/S' -Wait -PassThru`,
+    `$inst = Start-Process -FilePath '${safePath}' -ArgumentList '/S' -Wait -PassThru; $instCode = $inst.ExitCode; WriteLog 'installer-finished' $instCode $null`,
     `Start-Sleep -Seconds 2`,
     `$cands = @()`,
     `if ('${safeExe}') { $cands += '${safeExe}' }`,
     `try { $sh = New-Object -ComObject WScript.Shell; foreach ($lnk in @("$env:USERPROFILE\Desktop\S Flow Studio.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\S Flow Studio.lnk")) { if (Test-Path $lnk) { $cands += $sh.CreateShortcut($lnk).TargetPath } } } catch {}`,
     `if ('${safeExe}') { $parent = Split-Path (Split-Path '${safeExe}' -Parent) -Parent; if ($parent) { $cands += @(Get-ChildItem -Path $parent -Directory -Filter 'S Flow Studio*' -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'S Flow Studio.exe' }) } }`,
     `$exe = $cands | Where-Object { $_ -and (Test-Path $_) } | Sort-Object { (Get-Item $_).LastWriteTime } -Descending | Select-Object -First 1`,
-    `if ($exe) { Start-Process -FilePath $exe }`,
+    `if ($exe) { WriteLog 'relaunched' $instCode $exe; Start-Process -FilePath $exe } else { WriteLog 'no-exe-found' $instCode $null }`,
   ].join('; ');
   return ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script];
 }
@@ -482,16 +503,53 @@ function buildInstallHelperArgs(installerPath, pid, appExePath) {
  * "Dobara Try Karo" dabaye to force se ek koshish phir hogi.
  * attempt: { version, at (ms), count } | null
  */
-const LOOP_GUARD_MS = 12 * 60 * 60 * 1000;
+const LOOP_GUARD_MS = 12 * 60 * 60 * 1000; // purana naam, tests/compat
+const AUTO_RETRY_MS = 2 * 60 * 1000;
+const MAX_AUTO_ATTEMPTS = 3;
+/**
+ * 0.1.12 distribution guard:
+ * - Naya version (attempt se alag) hamesha khud try hoga — guard kabhi
+ *   naye version ko nahi rokta.
+ * - Wahi version: pehli nakami ke 2 minute baad khud dobara koshish,
+ *   zyada se zyada 3 koshishen. Us ke baad app band wala loop nahi;
+ *   "Dobara Try Karo" (force) hamesha foran kaam karega.
+ */
 function decideAutoInstall({ attempt, version, now = Date.now(), force = false } = {}) {
   if (force) return { allowed: true, reason: 'force' };
-  if (!attempt || attempt.version !== version) return { allowed: true, reason: 'first-attempt' };
-  if (now - Number(attempt.at || 0) >= LOOP_GUARD_MS) return { allowed: true, reason: 'guard-expired' };
-  return { allowed: false, reason: 'loop-guard' };
+  if (!attempt || attempt.version !== version) return { allowed: true, reason: 'new-version' };
+  const count = Number(attempt.count || 1);
+  const elapsed = now - Number(attempt.at || 0);
+  if (count >= MAX_AUTO_ATTEMPTS) {
+    return { allowed: false, reason: 'loop-guard', retryInMs: LOOP_GUARD_MS };
+  }
+  if (elapsed < AUTO_RETRY_MS) {
+    return { allowed: false, reason: 'just-tried', retryInMs: AUTO_RETRY_MS - elapsed };
+  }
+  return { allowed: true, reason: 'auto-retry' };
 }
 function nextAttemptRecord({ attempt, version, now = Date.now() } = {}) {
   const count = attempt && attempt.version === version ? Number(attempt.count || 0) + 1 : 1;
   return { version, at: now, count };
+}
+
+/** Helper log parho (kharab/na mile to null). */
+function parseInstallLog(text) {
+  try {
+    const parsed = typeof text === 'string' ? JSON.parse(text) : text;
+    if (parsed && typeof parsed.stage === 'string') return parsed;
+  } catch (_) { /* ignore */ }
+  return null;
+}
+
+/** Pichli install nakami ki asal wajah Roman Urdu mein, log se. */
+function describeInstallFailure(log) {
+  if (!log) return 'Installer ke baad app purane version par wapas khuli; wajah ka record nahi mila (helper shayad chala hi nahi ya antivirus ne roka).';
+  if (log.stage === 'app-still-running') return 'Purani app waqt par band nahi hui, is liye installer chalaya hi nahi gaya.';
+  if (log.stage === 'waiting-app-close') return 'Installer helper purani app band honay ka intezar karte ruk gaya.';
+  if (log.stage === 'no-exe-found') return `Installer chala (exit code ${log.installerExitCode}) lekin wapas kholne ke liye app ki file nahi mili.`;
+  if (Number(log.installerExitCode) !== 0) return `Installer fail ho gaya (exit code ${log.installerExitCode}); purani app mehfooz hai.`;
+  if (log.stage === 'relaunched') return 'Installer kamyab chala lekin app purane version par khuli — ho sakta hai shortcut purani folder par ho.';
+  return `Install ka aakhri marhala: ${log.stage}.`;
 }
 
 /** Installer launch: Windows par wait-helper ke through, warna seedha /S. */
@@ -499,10 +557,11 @@ function launchInstaller(installerPath, spawnImpl = spawn, {
   pid = process.pid,
   platform = process.platform,
   appExePath = process.execPath,
+  logPath = null,
 } = {}) {
   const isWindows = platform === 'win32';
   const child = isWindows
-    ? spawnImpl('powershell.exe', buildInstallHelperArgs(installerPath, pid, appExePath), {
+    ? spawnImpl('powershell.exe', buildInstallHelperArgs(installerPath, pid, appExePath, logPath), {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
@@ -535,6 +594,7 @@ async function downloadAndInstallUpdate({
   pid = process.pid,
   platform = process.platform,
   appExePath = process.execPath,
+  installLogPath = null,
 } = {}) {
   if (!download || !download.url) {
     return {
@@ -622,7 +682,10 @@ async function downloadAndInstallUpdate({
 
   if (launch) {
     try {
-      launchInstaller(destPath, spawnImpl, { pid, platform, appExePath });
+      launchInstaller(destPath, spawnImpl, {
+        pid, platform, appExePath,
+        logPath: installLogPath || path.join(destDir, 'update-install-result.json'),
+      });
     } catch (err) {
       return {
         state: 'error',
@@ -640,6 +703,7 @@ async function downloadAndInstallUpdate({
     version: version || null,
     download,
     installerPath: destPath,
+    installLogPath: installLogPath || path.join(destDir, 'update-install-result.json'),
   };
 }
 
@@ -659,6 +723,11 @@ module.exports = {
   buildInstallHelperArgs,
   launchInstaller,
   LOOP_GUARD_MS,
+  AUTO_RETRY_MS,
+  MAX_AUTO_ATTEMPTS,
+  sourceNameFor,
+  parseInstallLog,
+  describeInstallFailure,
   decideAutoInstall,
   nextAttemptRecord,
   downloadAndInstallUpdate,

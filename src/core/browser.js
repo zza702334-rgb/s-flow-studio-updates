@@ -199,6 +199,31 @@ function hasSavedLogin(profileDir, fsImpl = fs) {
   return false;
 }
 
+/**
+ * 0.1.12 sach wali login nishani:
+ * - 'chrome-account': Chrome Preferences mein account_info hai (Gmail
+ *   profile mein laga hua) — pakki nishani, email kabhi bahar nahi jati.
+ * - 'cookie-file': sirf Cookies file hai — Chrome Flow kholne par bhi
+ *   ye file bana deta hai, login ke baghair bhi. Ye pakka connect NAHI.
+ * - 'none': koi nishani nahi, login baqi hai.
+ */
+function loginEvidence(profileDir, fsImpl = fs) {
+  try {
+    const prefs = JSON.parse(fsImpl.readFileSync(
+      path.join(profileDir, 'Default', 'Preferences'), 'utf8'));
+    const info = prefs && prefs.account_info;
+    if (Array.isArray(info) && info.some((x) => x && (x.email || x.gaia_id || x.account_id))) {
+      return { saved: true, strength: 'chrome-account' };
+    }
+    if (prefs && prefs.signin && prefs.signin.allowed === true
+      && prefs.profile && prefs.profile.gaia_id) {
+      return { saved: true, strength: 'chrome-account' };
+    }
+  } catch (_) { /* Preferences na mile/kharab ho to cookie nishani dekho */ }
+  if (hasSavedLogin(profileDir, fsImpl)) return { saved: true, strength: 'cookie-file' };
+  return { saved: false, strength: 'none' };
+}
+
 /** Raaste ko muqable ke liye ek jaisa banao (slash + case farq khatam). */
 function normalizePathForMatch(value) {
   return String(value || '').replace(/\\/g, '/').toLowerCase();
@@ -286,6 +311,7 @@ module.exports = {
   writeDownloadPreference,
   isProfileLocked,
   hasSavedLogin,
+  loginEvidence,
   normalizePathForMatch,
   commandLinesIncludeProfile,
   processListCommand,
