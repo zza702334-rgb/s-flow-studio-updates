@@ -32,6 +32,8 @@ const libraryCore = require('./core/library');
 const upscaleCore = require('./core/upscale');
 const updaterCore = require('./core/updater');
 const serverUpscaleCore = require('./core/serverUpscale');
+const chromeFlowCore = require('./core/chromeFlow');
+const flowAutomationCore = require('./core/flowAutomation');
 const { CURRENT_VERSION, UPDATE_MANIFEST_URL, UPDATE_MANIFEST_URLS } = require('./core/version');
 
 // Electron guard: tests / node --check mein electron maujood na ho to
@@ -791,6 +793,37 @@ if (!app) {
   }
 
 
+  /* Account ke alag Chrome profile (--user-data-dir) mein direct
+     flow.google.com kholta hai taake Zafar wahan Gmail lagaye.
+     Add Account aur "Chrome Mein Flow Kholo" dono yehi use karte hain. */
+  function launchFlowInChrome(id) {
+    const browser = browserCore.findBrowser({});
+    if (!browser) throw new Error(browserCore.BROWSER_NOT_FOUND_MESSAGE);
+    const profileDir = profileDirFor(id);
+    fs.mkdirSync(profileDir, { recursive: true });
+    if (!isAccountRunning(id)) {
+      browserCore.writeDownloadPreference(profileDir, libraryDir);
+    }
+    const child = browserCore.launchBrowser({
+      browserPath: browser.path,
+      profileDir,
+      url: browserCore.FLOW_URL,
+      debugPort: chromeFlowCore.debugPortForAccount(id),
+    });
+    runningTracker.markRunning(id, child);
+    if (child && typeof child.once === 'function') {
+      child.once('exit', () => setTimeout(broadcastState, 500));
+      child.once('error', () => {
+        runningTracker.markStopped(id);
+        broadcastState();
+      });
+    }
+    selectedId = id;
+    saveSettings();
+    setTimeout(refreshRunningStatus, 1500);
+    setTimeout(refreshRunningStatus, 4000);
+  }
+
   // ----------------------------------------------------------------- IPC
   function registerIpc() {
     ipcMain.handle('sflow:get-state', () => buildState());
@@ -804,6 +837,8 @@ if (!app) {
       persistAccounts();
       saveSettings();
       fs.mkdirSync(profileDirFor(result.account.id), { recursive: true });
+      // Add Account dabate hi direct Chrome mein Flow khule, Gmail wahan lage.
+      try { launchFlowInChrome(result.account.id); } catch (_) { /* Chrome na mile to account phir bhi ban gaya; button se dobara try hoga */ }
       return broadcastState();
     });
 
@@ -862,34 +897,31 @@ if (!app) {
     ipcMain.handle('sflow:open-flow', (_event, id) => {
       const account = accountsCore.findAccount(accounts, id);
       if (!account) throw new Error('Ye account nahi mila.');
-      const browser = browserCore.findBrowser({});
-      if (!browser) throw new Error(browserCore.BROWSER_NOT_FOUND_MESSAGE);
-      const profileDir = profileDirFor(id);
-      fs.mkdirSync(profileDir, { recursive: true });
-      // Downloads seedha library mein aayein (prefs merge, clobber nahi).
-      // Browser pehle se khula ho to Preferences mat chhedo: Chrome band
-      // hote waqt apni settings wapas likh kar isay mita deta hai.
-      if (!isAccountRunning(id)) {
-        browserCore.writeDownloadPreference(profileDir, libraryDir);
-      }
-      const child = browserCore.launchBrowser({
-        browserPath: browser.path,
-        profileDir,
-        url: browserCore.FLOW_URL,
-      });
-      runningTracker.markRunning(id, child);
-      if (child && typeof child.once === 'function') {
-        child.once('exit', () => setTimeout(broadcastState, 500));
-        child.once('error', () => {
-          runningTracker.markStopped(id);
-          broadcastState();
-        });
-      }
-      selectedId = id;
-      saveSettings();
-      setTimeout(refreshRunningStatus, 1500);
-      setTimeout(refreshRunningStatus, 4000);
+      launchFlowInChrome(id);
       return broadcastState();
+    });
+
+    /* Generation usi Chrome profile se peeche chhupa kar jahan Gmail
+       login hai (CDP). Chrome raasta na chale to fallback=true aata hai,
+       phir renderer hidden webview try karta hai. */
+    ipcMain.handle('sflow:generate-via-chrome', async (_event, payload) => {
+      const { accountId, model, settings, prompt } = payload || {};
+      const browser = browserCore.findBrowser({});
+      const outcome = await chromeFlowCore.generateViaChrome({
+        accountId,
+        profileDir: profileDirFor(accountId),
+        libraryDir,
+        browserPath: browser ? browser.path : null,
+        script: flowAutomationCore.scriptFor(model, settings, prompt),
+        downloadScriptFor: (videosBefore) => flowAutomationCore.downloadScriptFor(videosBefore),
+        onPhase: (phase) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('sflow:chrome-phase', { accountId, phase });
+          }
+        },
+      });
+      broadcastState();
+      return outcome;
     });
 
     ipcMain.handle('sflow:list-library', () => libraryCore.listLibrary(libraryDir));
