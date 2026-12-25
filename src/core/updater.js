@@ -43,7 +43,7 @@ function sha512Matches(buffer, expected) {
 }
 
 function verifySha512(filePath, expected, fsImpl = fs) {
-  if (!expected) return true; // manifest mein na ho to check skip
+  if (!expected) return false; // sha512 lazmi hai, bina is ke verify fail
   // Hash chhote tukron mein: 176 MB installer poora memory mein kabhi nahi.
   let fd;
   try {
@@ -74,10 +74,14 @@ function verifyDownload(filePath, { size = null, sha512 = null } = {}, fsImpl = 
   } catch (_) {
     return { ok: false, errors: ['Download ki hui file nahi mili.'] };
   }
-  if (size != null && stat.size !== size) {
+  if (size == null || !Number.isInteger(size) || size <= 0) {
+    errors.push('Update ki maloomat mein size lazmi hai, bina size ke install nahi hoga.');
+  } else if (stat.size !== size) {
     errors.push(`Download ka size sahi nahi hai (mila ${stat.size}, chahiye tha ${size}).`);
   }
-  if (sha512 && !verifySha512(filePath, sha512, fsImpl)) {
+  if (!sha512) {
+    errors.push('Update ki maloomat mein sha512 lazmi hai, bina sha512 ke install nahi hoga.');
+  } else if (!verifySha512(filePath, sha512, fsImpl)) {
     errors.push('Download ki hui file ka sha512 match nahi hua — file kharab ya badli hui ho sakti hai.');
   }
   return { ok: errors.length === 0, errors };
@@ -499,6 +503,15 @@ async function downloadAndInstallUpdate({
     return {
       state: 'error',
       message: 'Update ka download link maujood nahi hai.',
+      percent: 0, mbDone: 0, mbTotal: 0, version: version || null, download: null,
+    };
+  }
+  let downloadUrlOk = false;
+  try { downloadUrlOk = new URL(download.url).protocol === 'https:'; } catch (_) { downloadUrlOk = false; }
+  if (!downloadUrlOk || !Number.isInteger(download.size) || download.size <= 0 || !download.sha512) {
+    return {
+      state: 'error',
+      message: 'Update ki maloomat mehfooz nahi hai (https link, size aur sha512 lazmi hain), is liye install nahi ki gayi.',
       percent: 0, mbDone: 0, mbTotal: 0, version: version || null, download: null,
     };
   }

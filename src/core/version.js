@@ -7,7 +7,7 @@
  * Abhi published=false hai, is liye koi update offer nahi hoti.
  */
 
-const CURRENT_VERSION = '0.1.5';
+const CURRENT_VERSION = '0.1.6';
 const UPDATE_MANIFEST_URL = 'https://s-flow-studio-updates.zza702334.workers.dev/stable/latest.json';
 
 /** "1.2.3" / "v1.2" / "1.2.3-beta.1" parse karta hai; ghalat ho to null. */
@@ -84,12 +84,14 @@ function validateManifest(raw) {
       download = null;
     } else {
       const url = typeof d.url === 'string' ? d.url.trim() : '';
+      // Sakhti (0.1.6): download link sirf https, size aur sha512
+      // dono lazmi — bina in ke update kabhi offer/install nahi hogi.
       let urlOk = false;
       try {
         const parsed = new URL(url);
-        urlOk = parsed.protocol === 'https:' || parsed.protocol === 'http:';
+        urlOk = parsed.protocol === 'https:';
       } catch (_) { urlOk = false; }
-      if (!urlOk) errors.push('Manifest ka download link sahi nahi hai.');
+      if (!urlOk) errors.push('Manifest ka download link https nahi hai.');
 
       let size = null;
       if (d.size != null) {
@@ -99,13 +101,19 @@ function validateManifest(raw) {
           size = null;
         }
       }
+      if (size == null) errors.push('Manifest mein download size lazmi hai.');
       let sha512 = null;
       if (d.sha512 != null) {
         sha512 = typeof d.sha512 === 'string' && d.sha512.trim() ? d.sha512.trim() : null;
-        if (!sha512) errors.push('Manifest mein sha512 sahi nahi hai.');
+        if (sha512 && !/^[0-9a-fA-F]{128}$/.test(sha512)
+          && !/^[A-Za-z0-9+/]{86}==$/.test(sha512)) {
+          errors.push('Manifest mein sha512 sahi format mein nahi hai.');
+          sha512 = null;
+        }
       }
+      if (!sha512) errors.push('Manifest mein sha512 lazmi hai.');
       const fileName = typeof d.fileName === 'string' && d.fileName.trim() ? d.fileName.trim() : null;
-      if (urlOk) download = { url, fileName, size, sha512 };
+      if (urlOk && size != null && sha512) download = { url, fileName, size, sha512 };
     }
   }
 
