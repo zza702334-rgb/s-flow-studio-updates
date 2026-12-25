@@ -153,7 +153,7 @@
       <p class="panel-hint">Yahan select karo, baaki sab khud hoga: model, size, duration aur quality Flow ke andar khud apply hongi. Tumhein Flow mein kuch select nahi karna. Credits ki qeemat Google badal bhi sakta hai.</p>
     </section>
 
-    <section class="panel embedded-flow-panel" aria-label="Software ke andar Google Flow">
+    <section class="panel prompt-panel" aria-label="Prompt likho, video banao">
       <div class="panel-head">
         <h3><span class="head-num">2</span> Prompt likho, <span class="head-num">3</span> Video yahin banao</h3>
         <span id="selectedLabel" class="pill pill-gold"></span>
@@ -166,13 +166,13 @@
         <span class="generate-note">Settings, prompt aur Generate — sab khud hoga. Flow mein kuch select nahi karna.</span>
       </div>
       <p id="generateStatus" class="generate-status" role="status"></p>
-      <p id="embeddedFlowStatus" class="embedded-flow-status" role="status">Account select karo, usi account ka Google Flow yahin khulega.</p>
-      <div id="embeddedFlowWrap" class="embedded-flow-wrap"></div>
+      <div id="generationStage" class="generation-stage" hidden aria-label="Video ban rahi hai"></div>
+      <p id="flowBackendStatus" class="flow-backend-status" role="status">Account select karo. Video peeche backend mein banegi, Flow yahan nazar nahi aayega.</p>
+      <div id="hiddenFlowHost" class="hidden-flow-host" aria-hidden="true"></div>
       <div class="btn-row">
-        <button type="button" id="reloadFlowBtn" class="btn btn-ghost">Flow Dobara Load Karo</button>
-        <button type="button" id="openFlowBtn" class="btn btn-ghost">Bahar Chrome Mein Kholo (Fallback)</button>
+        <button type="button" id="openFlowBtn" class="btn btn-ghost">Chrome Mein Flow Kholo — Gmail Lagao</button>
       </div>
-      <p class="panel-hint">Har account ka login alag mehfooz rehta hai. Google kabhi embedded login rok de to wajah yahan saaf likhi aayegi; tab sirf fallback ke tor par bahar Chrome use karo. Video download karne par file khud Library mein aa jayegi.</p>
+      <p class="panel-hint">Add Account dabate hi is account ka alag Chrome khulega, wahan Gmail lagao. Login ke baad green light aa jayegi. Video peeche backend mein khud banegi aur Library mein aa jayegi; Flow is screen par nazar nahi aayega.</p>
     </section>
 
 
