@@ -171,9 +171,9 @@ test('0.1.8 queue renderer: ek ek karke, credits check, fail par rukna', () => {
   assert.match(html, /promptQueue\.js/);
   assert.match(html, /ek line mein ek prompt/);
   assert.match(app, /parsePrompts/);
-  assert.match(app, /for \(let i = 0; i < prompts\.length; i\+\+\)/);
-  assert.match(app, /credits kam hain.*queue yahin ruk gayi/s);
-  assert.match(app, /Queue yahin ruk gayi hai/);
+  assert.match(app, /nextIndex < prompts\.length/);
+  assert.match(app, /Credits\/login wala account nahi bacha/);
+  assert.match(app, /Queue ruk gayi hai/);
   // Download ka intezar karke hi agli video (await, fire-and-forget nahi)
   assert.match(app, /dl = await view\.executeJavaScript\(automationApi\.downloadScriptFor/);
 });

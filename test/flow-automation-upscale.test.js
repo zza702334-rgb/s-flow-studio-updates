@@ -114,7 +114,7 @@ test('prompt box + Video Banao saaf, executeJavaScript automation', () => {
   assert.match(html, /id="promptInput"/);
   assert.match(html, /id="generateVideoBtn"[^>]*>.*Video Banao/);
   assert.match(html, /sab khud hoga\. Flow mein kuch select nahi karna/);
-  assert.match(app, /executeJavaScript\(script, true\)/);
+  assert.match(app, /executeJavaScript\(\s*automationApi\.scriptFor/);
   assert.match(app, /downloadScriptFor/);
   assert.doesNotMatch(html, /Flow ke andar select karni hain/);
 });

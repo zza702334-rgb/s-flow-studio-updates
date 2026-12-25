@@ -49,7 +49,7 @@ test('settings selection save hoti hai, summary prompt/Flow ke paas hai', () => 
   assert.match(html, /baaki sab khud hoga/);
 });
 
-test('embedded Flow: har account alag persistent partition, login mehfooz', () => {
+test('hidden Flow backend: har account alag persistent partition, panel nazar nahi aata', () => {
   assert.match(app, /createElement\('webview'\)/);
   assert.match(app, /'persist:sflow-' \+ String\(sel\.id\)/);
   assert.match(main, /webviewTag: true/);
@@ -58,10 +58,11 @@ test('embedded Flow: har account alag persistent partition, login mehfooz', () =
   const clearCount = (main.match(/clearStorageData/g) || []).length;
   assert.equal(clearCount, 1);
   assert.match(main, /Sirf account delete karne par us ki embedded partition saaf/);
-  // Prompt copy wala purana tareeqa gaya, bahar Chrome sirf fallback hai.
+  // Flow panel screen par nahi; Add Account par Chrome khulta hai.
   assert.doesNotMatch(html, /Prompt Copy/);
-  assert.match(html, /Bahar Chrome Mein Kholo \(Fallback\)/);
-  assert.match(html, /Google kabhi embedded login rok de/);
+  assert.doesNotMatch(html, /embedded-flow/);
+  assert.match(html, /Chrome Mein Flow Kholo — Gmail Lagao/);
+  assert.match(html, /hidden-flow-host/);
 });
 
 test('batch upscale: select-all, queue ek ek karke Halka, pause/cancel', () => {
