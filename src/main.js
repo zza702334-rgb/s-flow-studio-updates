@@ -34,7 +34,7 @@ const updaterCore = require('./core/updater');
 const serverUpscaleCore = require('./core/serverUpscale');
 const chromeFlowCore = require('./core/chromeFlow');
 const flowAutomationCore = require('./core/flowAutomation');
-const { CURRENT_VERSION, UPDATE_MANIFEST_URL, UPDATE_MANIFEST_URLS } = require('./core/version');
+const { CURRENT_VERSION, UPDATE_MANIFEST_URL, UPDATE_MANIFEST_URLS, isNewerVersion } = require('./core/version');
 
 // Electron guard: tests / node --check mein electron maujood na ho to
 // ye file require hone par crash nahi karti.
@@ -220,6 +220,25 @@ if (!app) {
   // Asal process check ka nateeja (Windows par Chrome/Edge command line mein
   // is profile ka --user-data-dir). Check kamyab ho to yehi sach hai;
   // na ho sake to lock file + tracker fallback hai.
+  // 0.1.12: har account ka asal connect check (CDP se Flow page).
+  // Green light sirf pakke login par; cookie file sirf nishani hai.
+  const connectionById = new Map();
+  let connectionProbeAt = 0;
+  async function probeConnections() {
+    if (Date.now() - connectionProbeAt < 12000) return;
+    connectionProbeAt = Date.now();
+    let changed = false;
+    for (const a of accounts) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const probe = await chromeFlowCore.probeAccountConnection({ accountId: a.id });
+        const prev = connectionById.get(a.id);
+        if (!prev || prev.state !== probe.state) changed = true;
+        connectionById.set(a.id, probe);
+      } catch (_) { /* check fail ho to purani halat rahe */ }
+    }
+    if (changed) broadcastState();
+  }
   let processRunningIds = new Set();
   let processCheckOk = false;
   let processCheckInFlight = false;
@@ -243,6 +262,7 @@ if (!app) {
       if (result.ok) processRunningIds = result.runningIds;
       const after = [...processRunningIds].sort().join(',');
       if (before !== after || wasOk !== processCheckOk) broadcastState();
+      probeConnections().catch(() => {});
     } catch (_) { /* status check fail ho to app rukni nahi chahiye */ }
     processCheckInFlight = false;
   }
@@ -266,10 +286,36 @@ if (!app) {
           || browserCore.hasSavedLogin(path.join(
             userDataDir, 'Partitions',
             'sflow-' + String(a.id).replace(/[^A-Za-z0-9-]/g, ''))),
+        connection: (() => {
+          const probe = connectionById.get(a.id);
+          if (probe && probe.state === 'connected') return probe;
+          if (probe && probe.state === 'login-baqi') return probe;
+          const evidence = browserCore.loginEvidence(profileDirFor(a.id));
+          if (evidence.strength === 'chrome-account') {
+            return { state: 'connected', connected: true, chromeOpen: runningIds.has(a.id),
+              label: 'Connect hai — Gmail profile mein laga hai' };
+          }
+          if (evidence.saved || browserCore.hasSavedLogin(path.join(
+            userDataDir, 'Partitions',
+            'sflow-' + String(a.id).replace(/[^A-Za-z0-9-]/g, '')))) {
+            return { state: 'saved', connected: false, chromeOpen: runningIds.has(a.id),
+              label: 'Login save lagta hai — pakka check Chrome khulne par hoga' };
+          }
+          if (probe && probe.chromeOpen) return probe;
+          return { state: 'login-baqi', connected: false, chromeOpen: false,
+            label: 'Login baqi hai — Chrome mein Gmail lagao' };
+        })(),
         lastCreditUseDate: a.lastCreditUseDate || null,
         expectedRefreshDate: accountsCore.expectedRefreshDate(a),
       })),
-      totals: accountsCore.accountTotals(accounts, runningIds),
+      totals: {
+        ...accountsCore.accountTotals(accounts, runningIds),
+        connectedCount: accounts.filter((a) => {
+          const c = connectionById.get(a.id);
+          return (c && c.connected)
+            || browserCore.loginEvidence(profileDirFor(a.id)).strength === 'chrome-account';
+        }).length,
+      },
       creditRefresh: {
         note: 'Credits refresh: pehli video banane ke agle din fresh 50 milte hain; bache hue credits agle din nahi jate.',
         appResetAt: accountsCore.nextLocalMidnight(now).toISOString(),
@@ -314,6 +360,7 @@ if (!app) {
   // Server se fully connected rehne ka nizam:
   // startup check + online transition + resume + periodic/backoff retry.
   let updateCheckInFlight = false;
+  let pendingForceUpdate = false; // Dobara Try in-flight check mein gum na ho
   let updateQuitScheduled = false;
   let updateFailureCount = 0;
   let updateTimer = null;
@@ -329,7 +376,12 @@ if (!app) {
   }
 
   async function runUpdateCheck({ force = false } = {}) {
-    if (updateCheckInFlight) return { ...updateStatus };
+    if (updateCheckInFlight) {
+      // 0.1.12: Dobara Try dabaye aur check pehle se chal raha ho to
+      // force yaad rakho; maujooda check khatam hote hi force chalega.
+      if (force) pendingForceUpdate = true;
+      return { ...updateStatus };
+    }
     updateCheckInFlight = true;
     try {
       setUpdateStatus({
@@ -356,7 +408,10 @@ if (!app) {
       updateFailureCount = 0;
 
       if (result.state !== 'available' || !result.download) {
-        clearUpdateAttempt();
+        const oldAttempt = loadUpdateAttempt();
+        if (!oldAttempt || !isNewerVersion(oldAttempt.version, CURRENT_VERSION)) {
+          clearUpdateAttempt();
+        }
         // Connected hai, server version maloom hai, koi update offer nahi
         // (published=false ya pehle se latest). Periodic recheck lagega.
         setUpdateStatus(result);
@@ -372,12 +427,26 @@ if (!app) {
         attempt, version: result.version, force,
       });
       if (!guard.allowed) {
+        // 0.1.12: server CONNECT hai, sirf install ruka hai — red error
+        // nahi dikhega. Pichli nakami ki asal wajah helper log se.
+        let failureReason = '';
+        try {
+          const log = updaterCore.parseInstallLog(fs.readFileSync(
+            path.join(updatesDir, 'update-install-result.json'), 'utf8'));
+          failureReason = updaterCore.describeInstallFailure(log);
+        } catch (_) {
+          failureReason = updaterCore.describeInstallFailure(null);
+        }
+        const retryNote = guard.reason === 'just-tried'
+          ? ' Thodi dair mein khud dobara koshish hogi.'
+          : '';
         setUpdateStatus({
           ...result,
-          state: 'error',
-          message: `Update ${result.version} pehle install karne ki koshish ho chuki hai lekin app ab bhi ${CURRENT_VERSION} par hai, is liye app ko dobara band nahi kiya jayega. App aaram se chalti rahegi; jab chahen "Dobara Try Karo" dabayen.`,
+          state: 'update-blocked',
+          connected: true,
+          message: `Server se connect hai (${result.sourceName || 'update server'}). Update ${result.version} ki install koshish ho chuki hai lekin app ab bhi ${CURRENT_VERSION} par hai. Asal wajah: ${failureReason}${retryNote} "Dobara Try Karo" dabane par foran dobara download/install hoga. App band nahi hogi.`,
         });
-        scheduleUpdateCheck(PERIODIC_CHECK_MS);
+        scheduleUpdateCheck(Math.min(guard.retryInMs || PERIODIC_CHECK_MS, PERIODIC_CHECK_MS));
         return { ...updateStatus };
       }
 
@@ -387,6 +456,7 @@ if (!app) {
         download: result.download,
         version: result.version,
         destDir: updatesDir,
+        installLogPath: path.join(updatesDir, 'update-install-result.json'),
         onProgress: (progress) => setUpdateStatus({ ...progress, connected: true }),
       });
       setUpdateStatus({ ...installResult, connected: true, serverVersion: result.serverVersion });
@@ -425,6 +495,10 @@ if (!app) {
       return { ...updateStatus };
     } finally {
       updateCheckInFlight = false;
+      if (pendingForceUpdate) {
+        pendingForceUpdate = false;
+        setTimeout(() => { runUpdateCheck({ force: true }).catch(() => {}); }, 300);
+      }
     }
   }
 
