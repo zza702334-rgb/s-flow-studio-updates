@@ -81,7 +81,8 @@ test('port har account ka alag pakka, hidden args minimized/offscreen', () => {
   const args = chromeFlow.buildHiddenLaunchArgs({ profileDir: 'C:\\p\\acc-1', port: 19401 });
   assert.ok(args.includes('--user-data-dir=C:\\p\\acc-1'));
   assert.ok(args.includes('--remote-debugging-port=19401'));
-  assert.ok(args.includes('--start-minimized'));
+  assert.ok(!args.includes('--start-minimized'));
+  assert.ok(args.includes('--disable-background-timer-throttling'));
   assert.ok(args.some((a) => a.startsWith('--window-position=-32000')));
   // Add Account wala Chrome bhi port ke saath khulta hai.
   const visible = browserCore.buildLaunchArgs({ profileDir: 'C:\\p\\acc-1', debugPort: 19401 });
@@ -105,7 +106,7 @@ test('pehle se khula Chrome: generation + download Library, Chrome band NAHI, mi
   assert.ok(outcome.file.endsWith('flow-video.mp4'));
   assert.ok(!calls.some((c) => c.method === 'Browser.close'), 'Zafar ka khula Chrome band nahi hona chahiye');
   assert.ok(calls.some((c) => c.method === 'Browser.setWindowBounds'
-    && c.params.bounds.windowState === 'minimized'));
+    && c.params.bounds.windowState === 'normal' && c.params.bounds.left === -32000));
   assert.ok(calls.some((c) => c.method === 'Browser.setDownloadBehavior'
     && c.params.downloadPath === libraryDir));
 });
@@ -124,7 +125,7 @@ test('Chrome band tha: peeche hidden launch, kaam ke baad sirf apna Chrome band'
   });
   assert.equal(outcome.ok, true);
   assert.equal(outcome.launchedByUs, true);
-  assert.ok(spawnArgs.includes('--start-minimized'));
+  assert.ok(!spawnArgs.includes('--start-minimized'));
   assert.ok(calls.some((c) => c.method === 'Browser.close'));
 });
 

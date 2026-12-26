@@ -161,14 +161,17 @@
       <p id="promptSettingsSummary" class="settings-summary prompt-settings-summary" role="status"></p>
       <label class="prompt-label" for="promptInput">Prompt likho — 5 se 10 prompts ek saath dalo, ek line mein ek prompt. Videos peeche accounts par khud baneingi, ek account ke credits khatam hon to agla account khud chalega</label>
       <textarea id="promptInput" placeholder="Video ka prompt yahan likho… masalan: ek billi bagh mein khel rahi hai, subah ki roshni&#10;Har line mein ek prompt, 5 se 10 prompts tak — videos khud baneingi aur download hongi"></textarea>
-      <div class="btn-row parallel-row">
-        <label for="parallelSelect"><strong>Ek Saath Kitni Videos</strong></label>
-        <select id="parallelSelect" aria-label="Ek saath kitni videos">
-          <option value="1">1 — ek ek karke</option>
-          <option value="2" selected>2 — ek saath (default)</option>
-          <option value="3">3 — ek saath</option>
+      <div class="parallel-card" role="group" aria-label="Ek saath kitni videos">
+        <div class="parallel-head"><strong>&#10022; Ek Saath Kitni Videos</strong><span>har video alag account par</span></div>
+        <div class="parallel-options">
+          <button type="button" class="parallel-opt" data-parallel="1"><b>1</b><small>ek ek karke</small></button>
+          <button type="button" class="parallel-opt selected" data-parallel="2"><b>2</b><small>ek saath</small></button>
+          <button type="button" class="parallel-opt" data-parallel="3"><b>3</b><small>ek saath tez</small></button>
+        </div>
+        <select id="parallelSelect" class="parallel-hidden" aria-label="Ek saath kitni videos" tabindex="-1">
+          <option value="1">1</option><option value="2" selected>2</option><option value="3">3</option>
         </select>
-        <span class="generate-note">Har video alag account par banegi. 10 ek saath nahi rakha: PC lag karega aur Google rok sakta hai, is liye zyada se zyada 3.</span>
+        <p class="generate-note">10 ek saath nahi rakha: PC lag karega aur Google rok sakta hai, is liye zyada se zyada 3.</p>
       </div>
       <div class="btn-row generate-row">
         <button type="button" id="generateVideoBtn" class="btn btn-primary btn-big">&#10022; Video Banao</button>

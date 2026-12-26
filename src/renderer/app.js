@@ -799,7 +799,8 @@ function ensureHiddenFlow() {
 /* Generation loading boxes: har video ka apna khoobsurat video-size box.
    Asal percent maloom nahi hota, is liye jhoota percent nahi — sirf
    asal marhala likha aata hai. Tayyar video usi box mein chalti hai. */
-function createGenerationBoxes(prompts) {
+function createGenerationBoxes(prompts, concurrency) {
+  const activeLimit = Math.min(prompts.length, Math.max(1, Number(concurrency) || 1));
   generationBoxes = [];
   if (!els.generationStage) return;
   els.generationStage.innerHTML = '';
@@ -825,18 +826,42 @@ function createGenerationBoxes(prompts) {
       + '<img src="../../assets/logo-spectacular.webp" alt="">'
       + '<span class="gen-play"></span></span>'
       + '<p class="gen-status">Video ' + (i + 1) + '/' + prompts.length + ' — intezar mein hai</p>'
-      + '<p class="gen-sub"></p>'
+      + '<p class="gen-sub"></p><p class="gen-time">0:00 guzra</p>'
       + '<span class="gen-steps"><i></i><i></i><i></i><i></i></span>'
       + '<span class="gen-bar"><span class="gen-bar-fill"></span></span>'
       + '</div></div>';
     box.querySelector('.gen-sub').textContent = prompt.slice(0, 90);
+    if (i >= activeLimit) {
+      box.classList.add('gen-waiting');
+      box.querySelector('.gen-status').textContent =
+        'Video ' + (i + 1) + '/' + prompts.length + ' — intezar list mein hai';
+    }
     els.generationStage.appendChild(box);
     generationBoxes.push(box);
   });
+  if (prompts.length > activeLimit) {
+    const wait = document.createElement('p');
+    wait.className = 'gen-waiting-list';
+    wait.textContent = 'Intezar list: ' + (prompts.length - activeLimit)
+      + ' prompts — ek video khatam hogi to agli khud chalegi.';
+    els.generationStage.appendChild(wait);
+  }
+  if (window.__genTicker) clearInterval(window.__genTicker);
+  window.__genTicker = setInterval(() => {
+    generationBoxes.forEach((box) => {
+      const el = box.querySelector('.gen-time');
+      if (!el || box.classList.contains('done') || box.classList.contains('failed')) return;
+      const start = Number(box.dataset.startedAt || 0);
+      if (!start) return;
+      const sec = Math.floor((Date.now() - start) / 1000);
+      el.textContent = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0') + ' guzra';
+    });
+  }, 1000);
 }
 function setGenerationBox(i, status, cls) {
   const box = generationBoxes[i];
   if (!box) return;
+  if (!box.dataset.startedAt) box.dataset.startedAt = String(Date.now());
   if (cls) box.classList.add(cls);
   box.classList.toggle('downloading', /download/i.test(status || ''));
   const el = box.querySelector('.gen-status');
@@ -867,7 +892,9 @@ async function generateVideoInsideFlow() {
   const prompts = parsed.prompts;
   if (!prompts.length) { toast('Pehle prompt likho'); if (els.promptInput) els.promptInput.focus(); return; }
   if (generatingVideo) return;
-  createGenerationBoxes(prompts);
+  const concurrencyEarly = Math.min(3, Math.max(1,
+    Number(els.parallelSelect && els.parallelSelect.value) || 2));
+  createGenerationBoxes(prompts, concurrencyEarly);
   if (!bridge || !automationApi) {
     if (els.generateStatus) els.generateStatus.textContent = 'Preview mode hai: asal app mein videos peeche backend mein accounts par baneingi.';
     return;
@@ -905,6 +932,7 @@ async function generateVideoInsideFlow() {
      uncertain (sab rukna, double Generate nahi). */
   async function runOne(i, prompt, acc) {
     generationBoxIndex = i;
+    if (generationBoxes[i]) generationBoxes[i].classList.remove('gen-waiting');
     setGenerationBox(i, label(i, acc, 'prompt aur settings lag rahi hain'));
     say(label(i, acc, acc.name + ' ke Chrome se peeche video ban rahi hai (' + summary
       + '). Ek saath ' + concurrency + ' tak videos chalengi, har video alag account par.'));
@@ -952,8 +980,12 @@ async function generateVideoInsideFlow() {
       }
       let result;
       try {
-        result = await view.executeJavaScript(
-          automationApi.scriptFor(selectedFlowModel, selectedModelSettings, prompt), true);
+        result = await Promise.race([
+          view.executeJavaScript(
+            automationApi.scriptFor(selectedFlowModel, selectedModelSettings, prompt), true),
+          new Promise((_, rej) => setTimeout(() => rej(new Error(
+            'Backend Flow 3.5 minute mein jawab nahi de raha, rok diya gaya. Generate confirm nahi hua.')), 210000)),
+        ]);
       } catch (err) {
         return { ok: false, uncertain: true, error: 'Automation ruk gayi: ' + (err && err.message ? err.message : err) };
       }
@@ -968,7 +1000,11 @@ async function generateVideoInsideFlow() {
       setGenerationBox(i, label(i, acc, 'video ban rahi hai'));
       let dl = null;
       try {
-        dl = await view.executeJavaScript(automationApi.downloadScriptFor(result.videosBefore), true);
+        dl = await Promise.race([
+          view.executeJavaScript(automationApi.downloadScriptFor(result.videosBefore), true),
+          new Promise((res) => setTimeout(() => res({ ok: false, error:
+            '6 minute mein video tayyar nazar nahi aayi. Credits kat sakte hain, dobara mat dabao.' }), 390000)),
+        ]);
       } catch (e) { dl = null; }
       if (!dl || !dl.ok) {
         return { ok: false, uncertain: true,
@@ -1446,6 +1482,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   await refreshState();
   /* Countdown taaza rakho; asal app mein green light main process khud
      broadcast karta hai, phir bhi halka sa periodic refresh mehfooz hai. */
+  document.querySelectorAll('.parallel-opt').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.parallel-opt').forEach((b) => b.classList.toggle('selected', b === btn));
+      if (els.parallelSelect) els.parallelSelect.value = btn.dataset.parallel;
+    });
+  });
   setInterval(renderRefreshCountdowns, 1000);
   if (bridge) setInterval(() => { refreshState(); }, 15000);
 });

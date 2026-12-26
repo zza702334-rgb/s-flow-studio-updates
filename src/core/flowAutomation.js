@@ -426,7 +426,7 @@
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
     const before = new Set(cfg.videosBefore || []);
-    const end = Date.now() + (cfg.timeoutMs || 600000);
+    const end = Date.now() + (cfg.timeoutMs || 360000);
     while (Date.now() < end) {
       const videos = Array.from(doc.querySelectorAll('video'));
       const fresh = videos.find((v) => {
@@ -457,7 +457,7 @@
       await sleep(5000);
     }
     return { ok: false, step: 'download-timeout',
-      error: 'Video banne mein zyada waqt lag raha hai. Chrome Mein Flow Kholo dabakar dekh lo; tayyar ho to download kar lo, file Library mein aa jayegi.' };
+      error: '6 minute mein video tayyar nazar nahi aayi. Generate dab chuka tha, credits kat sakte hain — dobara Video Banao mat dabao. Chrome Mein Flow Kholo dabakar dekh lo; tayyar ho to wahan se download kar lo.' };
   }
 
   function scriptFor(model, settings, prompt) {
@@ -465,7 +465,7 @@
     return '(' + runInFlowPage.toString() + ')(document, window, ' + JSON.stringify(cfg) + ')';
   }
   function downloadScriptFor(videosBefore) {
-    const cfg = { videosBefore: videosBefore || [], timeoutMs: 600000 };
+    const cfg = { videosBefore: videosBefore || [], timeoutMs: 360000 };
     return '(' + watchDownloadInFlowPage.toString() + ')(document, window, ' + JSON.stringify(cfg) + ')';
   }
 
