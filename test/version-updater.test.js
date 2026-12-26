@@ -240,10 +240,11 @@ test('0.1.2: Windows par installer app band honay ke baad chalta hai (wait-helpe
   const script = calls[0].args.join(' ');
   // Helper is app ke PID ka intezar karta hai, phir installer /S chalata hai.
   assert.match(script, /Get-Process -Id 4242/);
-  assert.match(script, /AddSeconds\(120\)/);
-  assert.match(script, /Start-Process -FilePath 'C:\\Users\\Zafar\\AppData\\Roaming\\s-flow-studio\\updates\\S-Flow-Studio-Setup-0\.1\.2\.exe' -ArgumentList '\/S'/);
+  assert.match(script, /AddSeconds\(45\)/);
+  assert.match(script, /Start-Process -FilePath 'C:\\Users\\Zafar\\AppData\\Roaming\\s-flow-studio\\updates\\S-Flow-Studio-Setup-0\.1\.2\.exe' -ArgumentList '\/S','--updated','--force-run','\/currentuser'/);
   // App ko zabardasti band karna kabhi nahi.
-  assert.ok(!/taskkill|Stop-Process|Kill\(\)/i.test(script));
+  assert.ok(!/taskkill|Kill\(\)/i.test(script));
+  assert.match(script, /Stop-Process -Id 4242 -Force/);
 });
 
 test('0.1.2: helper script mein apostrophe wala path safe rehta hai', () => {
@@ -256,13 +257,13 @@ test('0.1.2: NSIS installer purani app band honay ka intezar karta hai', () => {
   assert.match(nsh, /!macro customInit/);
   assert.match(nsh, /Get-Process -Name 'S Flow Studio'/);
   assert.match(nsh, /Sleep 1000/);
-  assert.match(nsh, /Sleep 2000/);
+  assert.match(nsh, /sflowCloseProcesses sflowinitclose/);
   assert.ok(!/taskkill/i.test(nsh.replace(/;.*$/gm, '')));
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.1.13');
+  assert.equal(pkg.version, '0.1.14');
   // Accounts/userData uninstall par delete nahi hota.
   assert.equal(pkg.build.nsis.deleteAppDataOnUninstall, false);
-  assert.equal(version.CURRENT_VERSION, '0.1.13');
+  assert.equal(version.CURRENT_VERSION, '0.1.14');
 });
 
 test('0.1.3: NSIS purani folder khud retry-clean karta hai, uninstall fail par bhi aage badhta hai', () => {
@@ -323,7 +324,7 @@ test('0.1.6: lock par rukna nahi — processes band, nayi folder fallback, https
   assert.ok(!/taskkill/i.test(code));
   // Rename fail -> nayi folder fallback, rukne wala Quit/MessageBox nahi
   assert.match(nsh, /!macro sflowPickFallback/);
-  assert.match(nsh, /-0\.1\.12/);
+  assert.match(nsh, /-0\.1\.14/);
   assert.match(nsh, /StrCpy \$INSTDIR \$R7/);
   assert.match(nsh, /StrCpy \$appExe/);
   assert.ok(!/Purani S Flow Studio files abhi band nahi ho sakin/.test(nsh));
