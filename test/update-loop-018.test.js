@@ -109,14 +109,15 @@ test('0.1.8: main process — catch-all, attempt yaad, quit se pehle waqfa, manu
   assert.match(main, /unhandledRejection/);
   // Offline par quit kahin nahi: app.quit sirf installing + lock + window band
   const quits = main.match(/app\.quit\(\)/g) || [];
-  assert.equal(quits.length, 4);
+  assert.equal(quits.length, 3); // installing + lock + window-all-closed
 });
 
 test('0.1.8: installer silent install ke baad app khud wapas kholta hai', () => {
   const nsh = fs.readFileSync(path.join(__dirname, '..', 'build', 'installer.nsh'), 'utf8');
   const customInstall = nsh.split('!macro customInstall')[1].split('!macroend')[0];
   assert.match(customInstall, /\$\{if\} \$\{Silent\}/);
-  assert.match(customInstall, /ExecShellAsUser.*S Flow Studio\.exe.*--updated/);
-  assert.match(nsh, /-0\.1\.18/);
+  assert.ok(!customInstall.replace(/;.*$/gm, '').includes('ExecShellAsUser'));
+  assert.match(customInstall, /SFLOW_NEW_EXE/);
+  assert.match(nsh, /-0\.1\.19/);
   assert.ok(!/taskkill/i.test(nsh.replace(/;.*$/gm, '')));
 });
