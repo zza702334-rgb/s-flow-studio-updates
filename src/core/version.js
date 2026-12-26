@@ -7,7 +7,7 @@
  * Abhi published=false hai, is liye koi update offer nahi hoti.
  */
 
-const CURRENT_VERSION = '0.1.16';
+const CURRENT_VERSION = '0.1.17';
 const UPDATE_MANIFEST_URL = 'https://s-flow-studio-updates.zza702334.workers.dev/stable/latest.json';
 // 0.1.9 fallback: workers.dev kisi PC/ISP par na pohonche to wahi
 // manifest GitHub repo se, phir jsDelivr mirror se milega. Publish ke
