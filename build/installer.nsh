@@ -5,7 +5,7 @@
 ; installer rukta NAHI — pehle install folder se chal rahe purane
 ; processes band kiye jate hain (sirf wahi PIDs, installer khud aur
 ; us ka parent kabhi nahi, taskkill /T kabhi nahi), phir bhi lock
-; rahe to nayi alag folder (S Flow Studio-0.1.17, zaroorat par -2,
+; rahe to nayi alag folder (S Flow Studio-0.1.18, zaroorat par -2,
 ; -3...) mein install hota hai, shortcut/registry wahi point karte
 ; hain, purana uninstaller raaste se hata diya jata hai taake wo
 ; error dialog na de, aur purani folder nayi install pakki honay
@@ -86,6 +86,22 @@ Var /GLOBAL sflowExplicitDir
   IfErrors +4
     FileSeek $9 0 END
     FileWrite $9 "${MSG}$\r$\n"
+    FileClose $9
+  ClearErrors
+!macroend
+
+; --- 0.1.18: installer khud bhi update result likhta hai (bina BOM,
+;     seedha app ke updates folder mein). Purana (0.1.16) helper
+;     PowerShell UTF8 BOM ke saath log likhta tha jo app parh hi
+;     nahi sakti thi — 'record nahi mila' aata tha. Ab installer
+;     chale to record pakka milega, chahe helper purana ho.
+!macro sflowResultJson STAGE CODE
+  SetShellVarContext current
+  CreateDirectory "$APPDATA\s-flow-studio\updates"
+  ClearErrors
+  FileOpen $9 "$APPDATA\s-flow-studio\updates\update-install-result.json" w
+  IfErrors +3
+    FileWrite $9 '{"stage":"${STAGE}","installerExitCode":${CODE},"relaunchedExe":null,"at":"installer"}'
     FileClose $9
   ClearErrors
 !macroend
@@ -342,9 +358,9 @@ Var /GLOBAL sflowExplicitDir
   StrCpy $R6 1
   ${TAG}_pick_loop:
     ${if} $R6 == 1
-      StrCpy $R7 "$R8-0.1.17"
+      StrCpy $R7 "$R8-0.1.18"
     ${else}
-      StrCpy $R7 "$R8-0.1.17-$R6"
+      StrCpy $R7 "$R8-0.1.18-$R6"
     ${endif}
     IfFileExists "$R7\*.*" ${TAG}_pick_next ${TAG}_pick_try
   ${TAG}_pick_try:
@@ -359,7 +375,7 @@ Var /GLOBAL sflowExplicitDir
     IntOp $R6 $R6 + 1
     IntCmp $R6 99 ${TAG}_pick_last ${TAG}_pick_loop ${TAG}_pick_last
   ${TAG}_pick_last:
-    StrCpy $R7 "$R8-0.1.17-$R6"
+    StrCpy $R7 "$R8-0.1.18-$R6"
     CreateDirectory "$R7"
   ${TAG}_pick_ok:
     Delete "$R7\sflow-preflight.tmp"
@@ -658,6 +674,7 @@ Var /GLOBAL sflowExplicitDir
     Pop $0
     Pop $1
     !insertmacro sflowLog "installed instdir=[$INSTDIR] old=[$sflowOldDir] fallback=[$sflowFallback]"
+    !insertmacro sflowResultJson "installer-finished" 0
     ; 0.1.16: shortcut zabardasti nayi jagah par. keepShortcuts ki
     ; wajah se purana shortcut purani disk par reh sakta tha, phir
     ; user wahi kholta aur purana version hi dikhta tha.
@@ -672,7 +689,7 @@ Var /GLOBAL sflowExplicitDir
     ; raasta purani disk ki taraf ishara na kare.
     WriteRegStr HKCU "Software\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" InstallLocation "$INSTDIR"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" UninstallString '"$INSTDIR\Uninstall S Flow Studio.exe" /currentuser'
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" DisplayVersion "0.1.17"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" DisplayVersion "0.1.18"
     ClearErrors
     ; 0.1.8: silent update install ke baad app khud wapas khule.
     ; Assisted installer silent mode mein finish-page wala run nahi
@@ -714,6 +731,7 @@ Var /GLOBAL sflowExplicitDir
 ;    Nayi exe ban chuki ho to nayi hi rakho, backup saaf karo.
 !ifndef BUILD_UNINSTALLER
 Function .onInstFailed
+  !insertmacro sflowResultJson "installer-failed" 2
   ${if} $sflowFallback == "1"
   ${andIfNot} ${FileExists} "$INSTDIR\S Flow Studio.exe"
     !insertmacro sflowRestoreOldUninstaller sflowfailedreg
