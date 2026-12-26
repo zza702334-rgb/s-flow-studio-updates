@@ -497,7 +497,12 @@ function buildInstallHelperArgs(installerPath, pid, appExePath, logPath) {
   // 0.1.12: helper har marhala JSON log mein likhta hai taake install
   // fail ho to agli dafa asal wajah screen par aaye, andaza nahi.
   const logFn = safeLog
-    ? `$logPath = '${safeLog}'; function WriteLog($stage, $code, $exe) { try { @{ stage = $stage; installerExitCode = $code; relaunchedExe = $exe; at = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress | Set-Content -LiteralPath $logPath -Encoding UTF8 } catch {} }`
+    // 0.1.18 PAKKI KHAMI: Windows PowerShell 5.1 mein
+    // Set-Content -Encoding UTF8 file ke shuru mein BOM likhta hai;
+    // Node ka JSON.parse BOM par throw karta hai, is liye log maujood
+    // honay ke bawajood app ko 'record nahi mila' nazar aata tha aur
+    // asal wajah chhup jati thi. Ab bina BOM likho.
+    ? `$logPath = '${safeLog}'; function WriteLog($stage, $code, $exe) { try { $j = @{ stage = $stage; installerExitCode = $code; relaunchedExe = $exe; at = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress; [IO.File]::WriteAllText($logPath, $j, [Text.UTF8Encoding]::new($false)) } catch {} }`
     : `function WriteLog($stage, $code, $exe) {}`;
   // 0.1.8: installer ke khatam honay ka intezar (-Wait), phir app khud
   // wapas khulti hai. Pehle helper installer chala kar bhool jata tha,
@@ -591,7 +596,9 @@ function nextAttemptRecord({ attempt, version, now = Date.now() } = {}) {
 /** Helper log parho (kharab/na mile to null). */
 function parseInstallLog(text) {
   try {
-    const parsed = typeof text === 'string' ? JSON.parse(text) : text;
+    // 0.1.18: purane helper ka BOM wala log bhi parho.
+    const clean = typeof text === 'string' ? text.replace(/^\uFEFF/, '') : text;
+    const parsed = typeof clean === 'string' ? JSON.parse(clean) : clean;
     if (parsed && typeof parsed.stage === 'string') return parsed;
   } catch (_) { /* ignore */ }
   return null;
@@ -630,6 +637,61 @@ function launchInstaller(installerPath, spawnImpl = spawn, {
     });
   if (child && typeof child.unref === 'function') child.unref();
   return child;
+}
+
+/**
+ * 0.1.18: helper asal mein chala ya nahi, app band honay se PEHLE
+ * pakka karo. Pehle spawn ka async error (powershell na mile,
+ * antivirus roke, script parse fail) koi sunta hi nahi tha: app
+ * 'installing' maan kar band ho jati, koi log nahi banta tha, aur
+ * wapas khulne par sirf 'record nahi mila' aata tha.
+ * Ab: purana log pehle saaf, phir helper ke log likhne ya zinda
+ * rehne ki tasdeeq. Helper foran mar jaye to error wapas — app
+ * band nahi hogi, attempt record nahi hoga, asal wajah screen par.
+ */
+async function launchInstallerVerified(installerPath, spawnImpl = spawn, {
+  pid = process.pid,
+  platform = process.platform,
+  appExePath = process.execPath,
+  logPath = null,
+  verifyMs = 2500,
+  sleepImpl = sleep,
+} = {}) {
+  const effectiveLog = logPath || null;
+  if (effectiveLog) { try { fs.unlinkSync(effectiveLog); } catch (_) { /* purana log nahi tha */ } }
+  const child = launchInstaller(installerPath, spawnImpl, {
+    pid, platform, appExePath, logPath: effectiveLog,
+  });
+  if (platform !== 'win32') return { ok: true, child };
+  let spawnError = null;
+  let exitCode = null;
+  let exited = false;
+  if (child && typeof child.on === 'function') {
+    child.on('error', (err) => { spawnError = err; });
+    child.on('exit', (code) => { exited = true; exitCode = code; });
+  }
+  const maxPolls = Math.max(1, Math.ceil(Math.max(0, verifyMs) / 200));
+  for (let poll = 0; poll <= maxPolls; poll += 1) {
+    if (spawnError) return { ok: false, child, error: spawnError };
+    if (effectiveLog) {
+      try {
+        const log = parseInstallLog(fs.readFileSync(effectiveLog, 'utf8'));
+        if (log) return { ok: true, child, log };
+      } catch (_) { /* log abhi nahi bana */ }
+    }
+    if (exited) {
+      return {
+        ok: false, child,
+        error: new Error(`Installer helper foran band ho gaya (exit code ${exitCode == null ? 'maloom nahi' : exitCode}); shayad antivirus ne PowerShell roka.`),
+      };
+    }
+    if (poll >= maxPolls) break;
+    // eslint-disable-next-line no-await-in-loop
+    await sleepImpl(200);
+  }
+  // Helper zinda hai lekin log dheere ban raha hai (antivirus scan):
+  // aage badho, helper app band honay ka intezar kar raha hoga.
+  return { ok: true, child, logPending: true };
 }
 
 /**
@@ -740,10 +802,12 @@ async function downloadAndInstallUpdate({
 
   if (launch) {
     try {
-      launchInstaller(destPath, spawnImpl, {
+      const launched = await launchInstallerVerified(destPath, spawnImpl, {
         pid, platform, appExePath,
         logPath: installLogPath || path.join(destDir, 'update-install-result.json'),
+        sleepImpl: sleepImpl || sleep,
       });
+      if (!launched.ok) throw launched.error || new Error('Installer helper nahi chala.');
     } catch (err) {
       return {
         state: 'error',
@@ -782,6 +846,7 @@ module.exports = {
   buildInstallHelperArgs,
   installDirForExe,
   launchInstaller,
+  launchInstallerVerified,
   LOOP_GUARD_MS,
   AUTO_RETRY_MS,
   MAX_AUTO_ATTEMPTS,
