@@ -20,8 +20,8 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 const OLD_GUID = 'd1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44';
 
 test('0.1.16: version ek, naya GUID purane mutex/registry se alag', () => {
-  assert.equal(pkg.version, '0.1.17');
-  assert.equal(require('../src/core/version').CURRENT_VERSION, '0.1.17');
+  assert.equal(pkg.version, '0.1.18');
+  assert.equal(require('../src/core/version').CURRENT_VERSION, '0.1.18');
   assert.ok(pkg.build.nsis.guid);
   assert.notEqual(pkg.build.nsis.guid, OLD_GUID);
   assert.equal(pkg.build.nsis.oneClick, true);
@@ -84,8 +84,8 @@ test('0.1.16 upgrade simulation: purana helper /S --updated, attempt 0.1.15 fail
   let spawned = null;
   const st = await updater.downloadAndInstallUpdate({
     download: {
-      url: 'https://example.com/S-Flow-Studio-Setup-0.1.17.exe',
-      fileName: 'S-Flow-Studio-Setup-0.1.17.exe', size: 200, sha512: sha,
+      url: 'https://example.com/S-Flow-Studio-Setup-0.1.18.exe',
+      fileName: 'S-Flow-Studio-Setup-0.1.18.exe', size: 200, sha512: sha,
     },
     version: '0.1.16', destDir: dir, platform: 'win32', pid: 4242,
     appExePath: 'D:\\S Flow Studio\\S Flow Studio.exe',
