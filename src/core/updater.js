@@ -551,7 +551,10 @@ function buildInstallHelperArgs(installerPath, pid, appExePath, logPath) {
     `function SflowVer($p) { try { return [version](Get-Item -LiteralPath $p).VersionInfo.FileVersion } catch { return [version]'0.0' } }`,
     `$exe = $null; $bestVer = [version]'0.0'; foreach ($c in $cands) { if ($c -and (Test-Path $c)) { $v = SflowVer $c; if (-not $exe -or $v -gt $bestVer) { $exe = $c; $bestVer = $v } } }`,
     `if (-not $exe -and '${safeExe}') { $parent = Split-Path (Split-Path '${safeExe}' -Parent) -Parent; if ($parent) { $exe = @(Get-ChildItem -Path $parent -Directory -Filter 'S Flow Studio*' -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'S Flow Studio.exe' } | Where-Object { Test-Path $_ } | Sort-Object { (Get-Item $_).LastWriteTime } -Descending | Select-Object -First 1) } }`,
-    `if ($exe) { WriteLog 'relaunched' $instCode $exe; Start-Process -FilePath $exe -ArgumentList '--updated' } else { WriteLog 'no-exe-found' $instCode $null }`,
+    // 0.1.19: chuni hui exe pehle se chal rahi ho (installer template
+    // ne khol di ho) to dobara '--updated' launch mat bhejo — purani
+    // app use dekh kar khud band ho jati thi aur wapas nahi khulti thi.
+    `if ($exe) { $already = @(Get-CimInstance Win32_Process -Filter "Name='S Flow Studio.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -eq $exe }); WriteLog 'relaunched' $instCode $exe; if ($already.Count -eq 0) { Start-Process -FilePath $exe -ArgumentList '--updated' } } else { WriteLog 'no-exe-found' $instCode $null }`,
   ].join('; ');
   return ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script];
 }
