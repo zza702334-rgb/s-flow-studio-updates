@@ -5,7 +5,7 @@
 ; installer rukta NAHI — pehle install folder se chal rahe purane
 ; processes band kiye jate hain (sirf wahi PIDs, installer khud aur
 ; us ka parent kabhi nahi, taskkill /T kabhi nahi), phir bhi lock
-; rahe to nayi alag folder (S Flow Studio-0.1.16, zaroorat par -2,
+; rahe to nayi alag folder (S Flow Studio-0.1.17, zaroorat par -2,
 ; -3...) mein install hota hai, shortcut/registry wahi point karte
 ; hain, purana uninstaller raaste se hata diya jata hai taake wo
 ; error dialog na de, aur purani folder nayi install pakki honay
@@ -97,7 +97,7 @@ Var /GLOBAL sflowExplicitDir
 ;     nahi. TAG har insertion ke liye alag (label takrao na ho).
 !macro sflowCloseProcesses TAG
   System::Call 'kernel32::SetEnvironmentVariable(t "SFLOW_OLD_DIR", t r8)'
-  nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$d = $$env:SFLOW_OLD_DIR; if (-not $$d.EndsWith('\')) { $$d = $$d + '\' }; $$ex = @($$PID); $$me = Get-CimInstance Win32_Process -Filter $\"ProcessId=$$PID$\" -ErrorAction SilentlyContinue; if ($$me -and $$me.ParentProcessId) { $$ex += [int]$$me.ParentProcessId }; function Targets { @(Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$d, 'CurrentCultureIgnoreCase') -and $$ex -notcontains [int]$$_.ProcessId }) }; $$t = Targets; foreach ($$x in $$t) { try { $$g = Get-Process -Id $$x.ProcessId -ErrorAction Stop; if ($$g.MainWindowHandle -ne 0) { [void]$$g.CloseMainWindow() } } catch {} }; for ($$i = 0; $$i -lt 16 -and (Targets).Count -gt 0; $$i++) { Start-Sleep -Milliseconds 500 }; $$t = Targets; foreach ($$x in $$t) { Stop-Process -Id $$x.ProcessId -Force -ErrorAction SilentlyContinue }; for ($$i = 0; $$i -lt 20 -and (Targets).Count -gt 0; $$i++) { Start-Sleep -Milliseconds 500 }; $$n = (Targets).Count; Write-Output $$n; if ($$n -gt 0) { exit 1 } else { exit 0 }$\""
+  nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$d = $$env:SFLOW_OLD_DIR; if (-not $$d.EndsWith('\')) { $$d = $$d + '\' }; $$ex = @($$PID); $$me = Get-CimInstance Win32_Process -Filter $\"ProcessId=$$PID$\" -ErrorAction SilentlyContinue; if ($$me -and $$me.ParentProcessId) { $$ex += [int]$$me.ParentProcessId }; function Targets { @(Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.Name -eq 'S Flow Studio.exe' -and $$_.ExecutablePath.StartsWith($$d, 'CurrentCultureIgnoreCase') -and $$ex -notcontains [int]$$_.ProcessId }) }; $$t = Targets; foreach ($$x in $$t) { try { $$g = Get-Process -Id $$x.ProcessId -ErrorAction Stop; if ($$g.MainWindowHandle -ne 0) { [void]$$g.CloseMainWindow() } } catch {} }; for ($$i = 0; $$i -lt 16 -and (Targets).Count -gt 0; $$i++) { Start-Sleep -Milliseconds 500 }; $$t = Targets; foreach ($$x in $$t) { Stop-Process -Id $$x.ProcessId -Force -ErrorAction SilentlyContinue }; for ($$i = 0; $$i -lt 20 -and (Targets).Count -gt 0; $$i++) { Start-Sleep -Milliseconds 500 }; $$n = (Targets).Count; Write-Output $$n; if ($$n -gt 0) { exit 1 } else { exit 0 }$\""
   Pop $0
   Pop $1
   DetailPrint "Purani folder ke band na honay walay processes baqi: $1"
@@ -116,7 +116,18 @@ Var /GLOBAL sflowExplicitDir
   IntCmp $R7 4 ${TAG}_guard_done ${TAG}_guard_done ${TAG}_guard_exe
   ${TAG}_guard_exe:
     ${if} ${FileExists} "$R8\S Flow Studio.exe"
-      StrCpy $0 "ok"
+      ; 0.1.17: shared folder (masalan D:\Software jahan dusri apps
+      ; bhi hon) poora rename/delete kabhi nahi hoga. Folder mein
+      ; hamari exe/uninstaller ke ilawa koi aur .exe ho to guard
+      ; fail — install nayi alag folder mein jayegi, dusri apps
+      ; aur un ki files bilkul nahi chhooi jayengi.
+      System::Call 'kernel32::SetEnvironmentVariable(t "SFLOW_OLD_DIR", t r8)'
+      nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$d = $$env:SFLOW_OLD_DIR; $$f = @(Get-ChildItem -LiteralPath $$d -File -Filter '*.exe' -ErrorAction SilentlyContinue | Where-Object { $$_.Name -notin @('S Flow Studio.exe','Uninstall S Flow Studio.exe') }); if ($$f.Count -gt 0) { exit 1 } else { exit 0 }$\""
+      Pop $1
+      Pop $2
+      ${if} $1 == 0
+        StrCpy $0 "ok"
+      ${endif}
     ${endif}
   ${TAG}_guard_done:
 !macroend
@@ -331,9 +342,9 @@ Var /GLOBAL sflowExplicitDir
   StrCpy $R6 1
   ${TAG}_pick_loop:
     ${if} $R6 == 1
-      StrCpy $R7 "$R8-0.1.16"
+      StrCpy $R7 "$R8-0.1.17"
     ${else}
-      StrCpy $R7 "$R8-0.1.16-$R6"
+      StrCpy $R7 "$R8-0.1.17-$R6"
     ${endif}
     IfFileExists "$R7\*.*" ${TAG}_pick_next ${TAG}_pick_try
   ${TAG}_pick_try:
@@ -348,7 +359,7 @@ Var /GLOBAL sflowExplicitDir
     IntOp $R6 $R6 + 1
     IntCmp $R6 99 ${TAG}_pick_last ${TAG}_pick_loop ${TAG}_pick_last
   ${TAG}_pick_last:
-    StrCpy $R7 "$R8-0.1.16-$R6"
+    StrCpy $R7 "$R8-0.1.17-$R6"
     CreateDirectory "$R7"
   ${TAG}_pick_ok:
     Delete "$R7\sflow-preflight.tmp"
@@ -661,7 +672,7 @@ Var /GLOBAL sflowExplicitDir
     ; raasta purani disk ki taraf ishara na kare.
     WriteRegStr HKCU "Software\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" InstallLocation "$INSTDIR"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" UninstallString '"$INSTDIR\Uninstall S Flow Studio.exe" /currentuser'
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" DisplayVersion "0.1.16"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" DisplayVersion "0.1.17"
     ClearErrors
     ; 0.1.8: silent update install ke baad app khud wapas khule.
     ; Assisted installer silent mode mein finish-page wala run nahi
