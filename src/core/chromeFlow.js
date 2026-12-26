@@ -29,7 +29,9 @@ function buildHiddenLaunchArgs({ profileDir, url = browserCore.FLOW_URL, port })
     '--remote-allow-origins=*',
     '--no-first-run',
     '--no-default-browser-check',
-    '--start-minimized',
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
     '--window-position=-32000,-32000',
     '--window-size=1280,900',
     url,
@@ -76,17 +78,24 @@ function createCdpClient(wsUrl, WebSocketImpl) {
     ws.addEventListener('open', () => {
       clearTimeout(timer);
       resolve({
-        send(method, params) {
+        send(method, params, timeoutMs = 30000) {
           return new Promise((res, rej) => {
             const id = ++seq;
-            pending.set(id, { res, rej });
+            const t = setTimeout(() => {
+              pending.delete(id);
+              rej(new Error('Chrome CDP jawab timeout (' + method + ', '
+                + Math.round(timeoutMs / 1000) + ' second)'));
+            }, timeoutMs);
+            if (t.unref) t.unref();
+            pending.set(id, { res: (v) => { clearTimeout(t); res(v); },
+              rej: (e) => { clearTimeout(t); rej(e); } });
             ws.send(JSON.stringify({ id, method, params: params || {} }));
           });
         },
-        async evaluate(expression) {
+        async evaluate(expression, timeoutMs = 30000) {
           const r = await this.send('Runtime.evaluate', {
             expression, awaitPromise: true, returnByValue: true,
-          });
+          }, timeoutMs);
           if (r && r.exceptionDetails) {
             const msg = (r.exceptionDetails.exception && r.exceptionDetails.exception.description)
               || r.exceptionDetails.text || 'Page script fail ho gayi.';
@@ -110,6 +119,12 @@ function createCdpClient(wsUrl, WebSocketImpl) {
     ws.addEventListener('error', (e) => {
       clearTimeout(timer);
       reject(new Error('Chrome CDP connect fail: ' + ((e && e.message) || 'maloom nahi')));
+      for (const p of pending.values()) p.rej(new Error('Chrome CDP connection toot gaya.'));
+      pending.clear();
+    });
+    ws.addEventListener('close', () => {
+      for (const p of pending.values()) p.rej(new Error('Chrome CDP connection band ho gaya.'));
+      pending.clear();
     });
   });
 }
@@ -153,6 +168,7 @@ async function generateViaChrome(opts) {
     browserPath, onPhase,
     fetchImpl = fetch, spawnImpl = spawn, WebSocketImpl,
     cdpTimeoutMs = 30000, downloadWaitMs = 90000,
+    automationTimeoutMs = 210000, generationTimeoutMs = 390000,
   } = opts || {};
   const phase = (p) => { try { if (onPhase) onPhase(p); } catch (_) {} };
   if (!browserPath) {
@@ -224,7 +240,7 @@ async function generateViaChrome(opts) {
       const win = await client.send('Browser.getWindowForTarget');
       if (win && win.windowId !== undefined) {
         await client.send('Browser.setWindowBounds',
-          { windowId: win.windowId, bounds: { windowState: 'minimized' } });
+          { windowId: win.windowId, bounds: { windowState: 'normal', left: -32000, top: -32000, width: 1280, height: 900 } });
       }
     } catch (_) { /* minimize na ho to bhi kaam chalega */ }
     if (!/flow\.google\.com/.test(target.url || '')) {
@@ -235,7 +251,7 @@ async function generateViaChrome(opts) {
 
     automationStarted = true;
     phase('automation');
-    const result = await client.evaluate(script);
+    const result = await client.evaluate(script, automationTimeoutMs);
     if (!result || !result.ok) {
       // Uncertain (Generate dab gaya ho sakta hai) par Chrome khula rakho.
       await closeOurs(Boolean(result && result.uncertain));
@@ -245,7 +261,7 @@ async function generateViaChrome(opts) {
     }
     phase('generating');
     const before = librarySnapshot(libraryDir);
-    const dl = await client.evaluate(downloadScriptFor(result.videosBefore));
+    const dl = await client.evaluate(downloadScriptFor(result.videosBefore), generationTimeoutMs);
     if (!dl || !dl.ok) {
       await closeOurs(true); // video ban chuki ho sakti hai, Chrome minimized khula rahe
       return { ok: false, stage: (dl && dl.step) || 'download',
@@ -263,7 +279,10 @@ async function generateViaChrome(opts) {
   } catch (e) {
     await closeOurs(false);
     return { ok: false, stage: 'chrome-error', fallback: !automationStarted, uncertain: automationStarted, launchedByUs,
-      error: 'Chrome backend mein masla aaya: ' + (e && e.message ? e.message : e) + '. Video confirm nahi hui.' };
+      error: 'Chrome backend mein masla aaya: ' + (e && e.message ? e.message : e)
+        + (automationStarted
+          ? '. Video confirm nahi hui; Generate dab gaya ho to credits kat sakte hain, dobara mat dabao, pehle Chrome Mein Flow Kholo se dekh lo.'
+          : '. Credits nahi kate.') };
   }
 }
 
