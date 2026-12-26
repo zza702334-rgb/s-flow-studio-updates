@@ -19,7 +19,7 @@ const nshCode = nsh.replace(/;.*$/gm, '');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
 test('0.1.14: one-click per-user installer, elevation/UAC raasta band', () => {
-  assert.equal(pkg.version, '0.1.16');
+  assert.equal(pkg.version, '0.1.17');
   assert.equal(pkg.build.nsis.oneClick, true);
   assert.equal(pkg.build.nsis.allowElevation, false);
   assert.equal(pkg.build.nsis.perMachine, false);
@@ -47,7 +47,7 @@ test('0.1.14: purani nakam copies saaf, maujooda install/accounts mehfooz', () =
 });
 
 test('0.1.14: fallback naam naya, relaunch se pehle purani app band', () => {
-  assert.match(nsh, /-0\.1\.16/);
+  assert.match(nsh, /-0\.1\.17/);
   assert.ok(!/-0\.1\.14/.test(nsh));
   const customInstall = nsh.split('!macro customInstall')[1].split('!macroend')[0];
   const closeAt = customInstall.indexOf('sflowinstallrelaunch');

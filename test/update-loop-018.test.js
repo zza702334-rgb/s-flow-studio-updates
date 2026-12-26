@@ -117,6 +117,6 @@ test('0.1.8: installer silent install ke baad app khud wapas kholta hai', () => 
   const customInstall = nsh.split('!macro customInstall')[1].split('!macroend')[0];
   assert.match(customInstall, /\$\{if\} \$\{Silent\}/);
   assert.match(customInstall, /ExecShellAsUser.*S Flow Studio\.exe.*--updated/);
-  assert.match(nsh, /-0\.1\.16/);
+  assert.match(nsh, /-0\.1\.17/);
   assert.ok(!/taskkill/i.test(nsh.replace(/;.*$/gm, '')));
 });
