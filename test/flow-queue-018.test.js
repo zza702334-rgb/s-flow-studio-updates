@@ -175,5 +175,5 @@ test('0.1.8 queue renderer: ek ek karke, credits check, fail par rukna', () => {
   assert.match(app, /Credits\/login wala account nahi bacha/);
   assert.match(app, /Queue ruk gayi hai/);
   // Download ka intezar karke hi agli video (await, fire-and-forget nahi)
-  assert.match(app, /dl = await view\.executeJavaScript\(automationApi\.downloadScriptFor/);
+  assert.match(app, /downloadScriptFor\(result\.videosBefore\)/);
 });

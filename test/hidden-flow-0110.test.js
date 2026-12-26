@@ -46,7 +46,7 @@ test('0.1.11: loading box video-size, logo, asal marhala, jhoota percent nahi', 
   assert.match(css, /\.gen-box\.ratio-16-9\{aspect-ratio:16\/9/);
   assert.match(css, /@keyframes genSpin/);
   assert.match(css, /@keyframes genShine/);
-  assert.match(app, /function createGenerationBoxes\(prompts\)/);
+  assert.match(app, /function createGenerationBoxes\(prompts, concurrency\)/);
   assert.match(app, /logo-spectacular\.webp/);
   assert.match(app, /prompt aur settings lag rahi hain/);
   assert.match(app, /video ban rahi hai/);
