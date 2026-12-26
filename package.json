@@ -53,7 +53,8 @@
       "perMachine": false,
       "shortcutName": "S Flow Studio",
       "uninstallerIcon": "build/icon.ico",
-      "runAfterFinish": true
+      "runAfterFinish": true,
+      "guid": "d134d84b-ecdc-5601-826e-150f4c1061fa"
     },
     "productName": "S Flow Studio",
     "win": {
@@ -70,7 +71,7 @@
       "signExecutable": false
     }
   },
-  "description": "S Flow Studio — alag alag Google Flow accounts, ek hi app mein",
+  "description": "S Flow Studio \u2014 alag alag Google Flow accounts, ek hi app mein",
   "main": "src/main.js",
   "name": "s-flow-studio",
   "productName": "S Flow Studio",
@@ -82,7 +83,7 @@
     "start": "electron .",
     "test": "node --test test/*.test.js"
   },
-  "version": "0.1.15",
+  "version": "0.1.16",
   "devDependencies": {
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0"
