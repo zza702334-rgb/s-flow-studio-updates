@@ -19,7 +19,7 @@ const nshCode = nsh.replace(/;.*$/gm, '');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
 test('0.1.14: one-click per-user installer, elevation/UAC raasta band', () => {
-  assert.equal(pkg.version, '0.1.18');
+  assert.equal(pkg.version, '0.1.19');
   assert.equal(pkg.build.nsis.oneClick, true);
   assert.equal(pkg.build.nsis.allowElevation, false);
   assert.equal(pkg.build.nsis.perMachine, false);
@@ -47,12 +47,15 @@ test('0.1.14: purani nakam copies saaf, maujooda install/accounts mehfooz', () =
 });
 
 test('0.1.14: fallback naam naya, relaunch se pehle purani app band', () => {
-  assert.match(nsh, /-0\.1\.18/);
+  assert.match(nsh, /-0\.1\.19/);
   assert.ok(!/-0\.1\.14/.test(nsh));
   const customInstall = nsh.split('!macro customInstall')[1].split('!macroend')[0];
   const closeAt = customInstall.indexOf('sflowinstallrelaunch');
-  const launchAt = customInstall.indexOf('ExecShellAsUser');
-  assert.ok(closeAt > 0 && launchAt > closeAt, 'band pehle, wapas kholna baad mein');
+  // 0.1.19: installer khud foran nahi kholta (template doStartApp ek
+  // hi relaunch karta hai); delayed checker band ke baad aata hai.
+  const launchAt = customInstall.indexOf('SFLOW_NEW_EXE');
+  assert.ok(closeAt > 0 && launchAt > closeAt, 'band pehle, checker baad mein');
+  assert.ok(!customInstall.replace(/;.*$/gm, '').includes('ExecShellAsUser'), 'dohri relaunch nahi');
   assert.match(customInstall, /PROGRAMFILES64/);
   assert.match(customInstall, /sflowGuardOldDir sflowinstallg/);
 });
@@ -137,9 +140,11 @@ test('0.1.14 upgrade path: 0.1.11, attempt 0.1.13 fail, 0.1.14 khud try + instal
     'purana installer saaf ho gaya');
 });
 
-test('0.1.14: main — quit atakne par exit, --updated par purani band', () => {
+test('0.1.14/0.1.19: main — quit atakne par exit, --updated par quit nahi', () => {
   const main = fs.readFileSync(path.join(root, 'src', 'main.js'), 'utf8');
   assert.match(main, /app\.exit\(0\)/);
-  assert.match(main, /argv\.includes\('--updated'\)/);
   assert.match(main, /second-instance', \(_event, argv\)/);
+  // 0.1.19: --updated dusri launch chalti (nayi) app ko band nahi karti
+  const second = main.split("app.on('second-instance'")[1].split('app.whenReady')[0];
+  assert.ok(!/app\.quit|app\.exit/.test(second), 'second-instance mein quit nahi');
 });

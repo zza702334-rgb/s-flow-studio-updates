@@ -89,7 +89,7 @@ test('0.1.18: installer khud result json likhta hai, version 0.1.18', () => {
   assert.match(nsh, /sflowResultJson "installer-finished" 0/);
   assert.match(nsh, /sflowResultJson "installer-failed" 2/);
   assert.match(nsh, /update-install-result\.json/);
-  assert.match(nsh, /-0\.1\.18/);
+  assert.match(nsh, /-0\.1\.19/);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.1.18');
+  assert.equal(pkg.version, '0.1.19');
 });

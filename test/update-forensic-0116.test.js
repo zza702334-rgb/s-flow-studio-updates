@@ -20,8 +20,8 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 const OLD_GUID = 'd1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44';
 
 test('0.1.16: version ek, naya GUID purane mutex/registry se alag', () => {
-  assert.equal(pkg.version, '0.1.18');
-  assert.equal(require('../src/core/version').CURRENT_VERSION, '0.1.18');
+  assert.equal(pkg.version, '0.1.19');
+  assert.equal(require('../src/core/version').CURRENT_VERSION, '0.1.19');
   assert.ok(pkg.build.nsis.guid);
   assert.notEqual(pkg.build.nsis.guid, OLD_GUID);
   assert.equal(pkg.build.nsis.oneClick, true);
@@ -57,7 +57,8 @@ test('0.1.16: har marhala log, shortcut zabardasti nayi jagah', () => {
 });
 
 test('0.1.16: purane helper ke baad delayed nayi relaunch, taskkill nahi', () => {
-  assert.ok(nsh.includes('Start-Sleep -Seconds 20; Start-Process -FilePath $$env:SFLOW_NEW_EXE'));
+  assert.ok(nsh.includes('Start-Sleep -Seconds 20; if (-not (Get-Process -Name S?Flow?Studio'));
+  assert.ok(nsh.includes('Start-Process -FilePath $$env:SFLOW_NEW_EXE -ArgumentList $$env:SFLOW_UPDATED_ARG'));
   // Delayed launch installer ko rokta nahi (Exec, nsExec::Exec nahi)
   assert.ok(!/nsExec::Exec[^\n]*Start-Sleep -Seconds 20/.test(nsh));
   assert.ok(!/taskkill/i.test(nsh.replace(/;.*$/gm, '')));

@@ -20,8 +20,8 @@ const nsh = fs.readFileSync(path.join(root, 'build', 'installer.nsh'), 'utf8');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
 test('0.1.15: version har jagah ek', () => {
-  assert.equal(pkg.version, '0.1.18');
-  assert.equal(require('../src/core/version').CURRENT_VERSION, '0.1.18');
+  assert.equal(pkg.version, '0.1.19');
+  assert.equal(require('../src/core/version').CURRENT_VERSION, '0.1.19');
 });
 
 test('0.1.15: helper asal install jagah (dusri disk, spaces) env se bhejta hai', () => {
