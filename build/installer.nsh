@@ -5,7 +5,7 @@
 ; installer rukta NAHI — pehle install folder se chal rahe purane
 ; processes band kiye jate hain (sirf wahi PIDs, installer khud aur
 ; us ka parent kabhi nahi, taskkill /T kabhi nahi), phir bhi lock
-; rahe to nayi alag folder (S Flow Studio-0.1.18, zaroorat par -2,
+; rahe to nayi alag folder (S Flow Studio-0.1.19, zaroorat par -2,
 ; -3...) mein install hota hai, shortcut/registry wahi point karte
 ; hain, purana uninstaller raaste se hata diya jata hai taake wo
 ; error dialog na de, aur purani folder nayi install pakki honay
@@ -358,9 +358,9 @@ Var /GLOBAL sflowExplicitDir
   StrCpy $R6 1
   ${TAG}_pick_loop:
     ${if} $R6 == 1
-      StrCpy $R7 "$R8-0.1.18"
+      StrCpy $R7 "$R8-0.1.19"
     ${else}
-      StrCpy $R7 "$R8-0.1.18-$R6"
+      StrCpy $R7 "$R8-0.1.19-$R6"
     ${endif}
     IfFileExists "$R7\*.*" ${TAG}_pick_next ${TAG}_pick_try
   ${TAG}_pick_try:
@@ -375,7 +375,7 @@ Var /GLOBAL sflowExplicitDir
     IntOp $R6 $R6 + 1
     IntCmp $R6 99 ${TAG}_pick_last ${TAG}_pick_loop ${TAG}_pick_last
   ${TAG}_pick_last:
-    StrCpy $R7 "$R8-0.1.18-$R6"
+    StrCpy $R7 "$R8-0.1.19-$R6"
     CreateDirectory "$R7"
   ${TAG}_pick_ok:
     Delete "$R7\sflow-preflight.tmp"
@@ -689,7 +689,7 @@ Var /GLOBAL sflowExplicitDir
     ; raasta purani disk ki taraf ishara na kare.
     WriteRegStr HKCU "Software\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" InstallLocation "$INSTDIR"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" UninstallString '"$INSTDIR\Uninstall S Flow Studio.exe" /currentuser'
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" DisplayVersion "0.1.18"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" DisplayVersion "0.1.19"
     ClearErrors
     ; 0.1.8: silent update install ke baad app khud wapas khule.
     ; Assisted installer silent mode mein finish-page wala run nahi
@@ -707,18 +707,25 @@ Var /GLOBAL sflowExplicitDir
         StrCpy $R8 $INSTDIR
         !insertmacro sflowCloseProcesses sflowinstallrelaunch2
       ${endif}
+      ; 0.1.19 PAKKI KHAMI (Zafar PC 2026-12-27: update download
+      ; hui, app band hui, wapas nahi khuli): yahan pehle khud bhi
+      ; ExecShellAsUser --updated chalti thi, phir electron-builder
+      ; template ka doStartApp (--force-run par) DOBARA wahi exe
+      ; --updated chalata tha. Dusri launch single-instance par
+      ; nayi khuli app ko --updated dekh kar band kar deti thi.
+      ; Helper ki relaunch bhi usi band honay wali khidki mein
+      ; mar jati thi, aur 20s wali delayed relaunch mein
+      ; -ArgumentList --updated bina quotes tha (PowerShell use
+      ; parameter samajh kar ruk sakta hai) — is liye app wapas
+      ; khulti hi nahi thi. Ab installer khud foran nahi kholta:
+      ; template ka doStartApp ek hi relaunch karega. Neeche wala
+      ; checker 20s + 20s par sirf tab kholta hai jab app chal
+      ; hi nahi rahi ho — chalti app ko kabhi band nahi karta,
+      ; aur --updated env se jata hai, quotes wala masla nahi.
       DetailPrint "S Flow Studio khud wapas khul rahi hai..."
-      ${StdUtils.ExecShellAsUser} $0 "$INSTDIR\S Flow Studio.exe" "open" "--updated"
-      ${if} $0 != 0
-        ExecShell "open" "$INSTDIR\S Flow Studio.exe" "--updated"
-      ${endif}
-      ; 0.1.16: purana helper installer ke baad purani exe --updated
-      ; chala kar nayi app ko single-instance par band kar sakta hai.
-      ; 20 second baad nayi exe dobara kholo — tab purana helper ja
-      ; chuka hoga, nayi app hi saamne rahegi. Sirf apni exe, koi
-      ; process band nahi hota is qadam mein.
       System::Call 'kernel32::SetEnvironmentVariable(t "SFLOW_NEW_EXE", t "$INSTDIR\S Flow Studio.exe")'
-      Exec '"powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Command "Start-Sleep -Seconds 20; Start-Process -FilePath $$env:SFLOW_NEW_EXE -ArgumentList --updated"'
+      System::Call 'kernel32::SetEnvironmentVariable(t "SFLOW_UPDATED_ARG", t "--updated")'
+      Exec '"powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Command "Start-Sleep -Seconds 20; if (-not (Get-Process -Name S?Flow?Studio -ErrorAction SilentlyContinue)) { Start-Process -FilePath $$env:SFLOW_NEW_EXE -ArgumentList $$env:SFLOW_UPDATED_ARG } else { Start-Sleep -Seconds 20; if (-not (Get-Process -Name S?Flow?Studio -ErrorAction SilentlyContinue)) { Start-Process -FilePath $$env:SFLOW_NEW_EXE -ArgumentList $$env:SFLOW_UPDATED_ARG } }"'
     ${endif}
   ${else}
     StrCpy $R8 $sflowOldDir
