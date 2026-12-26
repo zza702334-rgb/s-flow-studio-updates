@@ -1214,15 +1214,14 @@ if (!app) {
     app.quit();
   } else {
     app.on('second-instance', (_event, argv) => {
-      // 0.1.14: nayi install wapas khulne ki koshish kare aur purani
-      // app single-instance lock ki wajah se use rok de, to purani
-      // khud band ho jaye; helper phir nayi wali khol dega.
-      if (Array.isArray(argv) && argv.includes('--updated') && !updateQuitScheduled) {
-        updateQuitScheduled = true;
-        setTimeout(() => app.quit(), 500);
-        setTimeout(() => { try { app.exit(0); } catch (_) { /* ignore */ } }, 6000);
-        return;
-      }
+      // 0.1.19 PAKKI KHAMI: pehle --updated wali dusri launch par
+      // chalti app khud band ho jati thi. Lekin installer template
+      // + helper + delayed checker teeno --updated se kholte thay,
+      // is liye NAYI khuli app bhi dusri launch par band ho jati
+      // thi aur wapas nahi khulti thi (Zafar PC 2026-12-27).
+      // Ab --updated dusri launch kabhi quit nahi karti: sirf
+      // window saamne aati hai. Purani app band karna installer
+      // ka kaam hai (naam+folder shart ke saath), yahan nahi.
       // 0.1.9: purani process zinda ho lekin window na ho to nayi
       // window bane — warna dusri launch khud band hokar app band lagti thi.
       if (!mainWindow || mainWindow.isDestroyed()) createWindow();
