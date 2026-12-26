@@ -480,9 +480,18 @@ async function downloadFile({
  * installer chalaye baghair ruk jata hai taake aadha install na ho.
  * Accounts/userData ko ye bilkul nahi chhoota.
  */
+/** Chalti app ki asal install jagah (dusri disk ho to wahi). */
+function installDirForExe(appExePath) {
+  const exe = String(appExePath || '');
+  if (!/\.exe$/i.test(exe)) return '';
+  const dir = path.win32.dirname(exe);
+  return dir && dir !== '.' ? dir : '';
+}
+
 function buildInstallHelperArgs(installerPath, pid, appExePath, logPath) {
   const safePath = String(installerPath).replace(/'/g, "''");
   const safeExe = String(appExePath || '').replace(/'/g, "''");
+  const safeInstallDir = installDirForExe(appExePath).replace(/'/g, "''");
   const safePid = Math.max(1, Math.trunc(Number(pid) || process.pid));
   const safeLog = String(logPath || '').replace(/'/g, "''");
   // 0.1.12: helper har marhala JSON log mein likhta hai taake install
@@ -508,6 +517,12 @@ function buildInstallHelperArgs(installerPath, pid, appExePath, logPath) {
     `if (Get-Process -Id ${safePid} -ErrorAction SilentlyContinue) { Stop-Process -Id ${safePid} -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }`,
     `if (Get-Process -Id ${safePid} -ErrorAction SilentlyContinue) { WriteLog 'app-still-running' 2 $null; exit 2 }`,
     `Start-Sleep -Seconds 1`,
+    // 0.1.15: asal install jagah installer ko env se do. /D= arg
+    // spaces wali path par quotes ki wajah se toot sakta hai; env
+    // har disk/folder (D:, E:, spaces) par pakka kaam karta hai.
+    // Purana helper ye nahi bhejta tha, is liye installer registry
+    // (HKCU/HKLM) se khud jagah dhoondhta hai — dono raaste hain.
+    safeInstallDir ? `$env:SFLOW_INSTALL_DIR = '${safeInstallDir}'` : `$env:SFLOW_INSTALL_DIR = $null`,
     // --updated/--force-run: installer khud app wapas khole; /currentuser:
     // per-user install, elevation/UAC wala raasta kabhi nahi.
     `$inst = Start-Process -FilePath '${safePath}' -ArgumentList '/S','--updated','--force-run','/currentuser' -PassThru`,
@@ -525,7 +540,11 @@ function buildInstallHelperArgs(installerPath, pid, appExePath, logPath) {
     // version khul jata tha. Nakami par shortcut purana hi rehta hai.
     `try { $sh = New-Object -ComObject WScript.Shell; foreach ($lnk in @("$env:USERPROFILE\\Desktop\\S Flow Studio.lnk", "$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs\\S Flow Studio.lnk")) { if (Test-Path $lnk) { $cands += $sh.CreateShortcut($lnk).TargetPath } } } catch {}`,
     `if ('${safeExe}') { $cands += '${safeExe}' }`,
-    `$exe = $cands | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1`,
+    // 0.1.15: ummeedwaron mein sab se naya version chuno. Shortcut
+    // purani disk par ho aur nayi install kahin aur, to purana
+    // version kabhi wapas nahi khulega.
+    `function SflowVer($p) { try { return [version](Get-Item -LiteralPath $p).VersionInfo.FileVersion } catch { return [version]'0.0' } }`,
+    `$exe = $null; $bestVer = [version]'0.0'; foreach ($c in $cands) { if ($c -and (Test-Path $c)) { $v = SflowVer $c; if (-not $exe -or $v -gt $bestVer) { $exe = $c; $bestVer = $v } } }`,
     `if (-not $exe -and '${safeExe}') { $parent = Split-Path (Split-Path '${safeExe}' -Parent) -Parent; if ($parent) { $exe = @(Get-ChildItem -Path $parent -Directory -Filter 'S Flow Studio*' -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'S Flow Studio.exe' } | Where-Object { Test-Path $_ } | Sort-Object { (Get-Item $_).LastWriteTime } -Descending | Select-Object -First 1) } }`,
     `if ($exe) { WriteLog 'relaunched' $instCode $exe; Start-Process -FilePath $exe -ArgumentList '--updated' } else { WriteLog 'no-exe-found' $instCode $null }`,
   ].join('; ');
@@ -761,6 +780,7 @@ module.exports = {
   cleanupOldInstallers,
   downloadFile,
   buildInstallHelperArgs,
+  installDirForExe,
   launchInstaller,
   LOOP_GUARD_MS,
   AUTO_RETRY_MS,
