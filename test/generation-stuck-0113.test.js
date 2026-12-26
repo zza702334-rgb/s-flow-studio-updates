@@ -65,7 +65,7 @@ test('0.1.13 parallel premium option 1/2/3 bara saaf, guzra waqt loading par', (
 });
 
 test('0.1.13 version', () => {
-  assert.equal(require('../package.json').version, '0.1.14');
+  assert.equal(require('../package.json').version, '0.1.15');
 });
 
 test('parallel 1 = sirf 1 active box, 3 = 3 active, baaki intezar list', () => {

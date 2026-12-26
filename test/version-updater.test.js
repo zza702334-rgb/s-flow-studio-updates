@@ -260,10 +260,10 @@ test('0.1.2: NSIS installer purani app band honay ka intezar karta hai', () => {
   assert.match(nsh, /sflowCloseProcesses sflowinitclose/);
   assert.ok(!/taskkill/i.test(nsh.replace(/;.*$/gm, '')));
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.1.14');
+  assert.equal(pkg.version, '0.1.15');
   // Accounts/userData uninstall par delete nahi hota.
   assert.equal(pkg.build.nsis.deleteAppDataOnUninstall, false);
-  assert.equal(version.CURRENT_VERSION, '0.1.14');
+  assert.equal(version.CURRENT_VERSION, '0.1.15');
 });
 
 test('0.1.3: NSIS purani folder khud retry-clean karta hai, uninstall fail par bhi aage badhta hai', () => {
@@ -276,7 +276,7 @@ test('0.1.3: NSIS purani folder khud retry-clean karta hai, uninstall fail par b
   assert.match(nsh, /@\(Get-CimInstance Win32_Process/);
   assert.match(nsh, /\.Count -gt 0/);
   // Guard ke saath hi purani folder ko haath lagta hai
-  assert.match(nsh, /StrCmp \$0 "S Flow Studio"/);
+  assert.match(nsh, /FileExists.*\$R8\\S Flow Studio\.exe/); // 0.1.15 guard: naam nahi, asal exe
   // Uninstaller na mile (aadhi install) to aage badho; exe gayab ho to install jaari
   assert.match(nsh, /IfErrors 0 sflow_check_result/);
   assert.match(nsh, /FileExists.*S Flow Studio\.exe/);
@@ -324,7 +324,7 @@ test('0.1.6: lock par rukna nahi — processes band, nayi folder fallback, https
   assert.ok(!/taskkill/i.test(code));
   // Rename fail -> nayi folder fallback, rukne wala Quit/MessageBox nahi
   assert.match(nsh, /!macro sflowPickFallback/);
-  assert.match(nsh, /-0\.1\.14/);
+  assert.match(nsh, /-0\.1\.15/);
   assert.match(nsh, /StrCpy \$INSTDIR \$R7/);
   assert.match(nsh, /StrCpy \$appExe/);
   assert.ok(!/Purani S Flow Studio files abhi band nahi ho sakin/.test(nsh));
