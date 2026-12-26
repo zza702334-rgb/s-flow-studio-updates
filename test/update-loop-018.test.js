@@ -62,13 +62,14 @@ test('0.1.8: helper installer khatam honay ka intezar karke app wapas kholta hai
   );
   const script = args.join(' ');
   assert.match(script, /Get-Process -Id 4242/);
-  assert.match(script, /Start-Process -FilePath '[^']*Setup-0\.1\.8\.exe' -ArgumentList '\/S' -Wait -PassThru/);
+  assert.match(script, /Start-Process -FilePath '[^']*Setup-0\.1\.8\.exe' -ArgumentList '\/S','--updated','--force-run','\/currentuser' -PassThru/);
   // Wapas kholna: asal exe, shortcut target, saath wali folder
   assert.match(script, /S Flow Studio\\S Flow Studio\.exe/);
   assert.match(script, /WScript\.Shell/);
   assert.match(script, /S Flow Studio\.lnk/);
   assert.match(script, /Start-Process -FilePath \$exe/);
-  assert.ok(!/taskkill|Stop-Process/i.test(script));
+  assert.ok(!/taskkill/i.test(script));
+  assert.match(script, /Stop-Process -Id 4242 -Force/);
 });
 
 test('0.1.8: loop guard — wahi version dobara khud install nahi, force par hoga', () => {
@@ -108,7 +109,7 @@ test('0.1.8: main process — catch-all, attempt yaad, quit se pehle waqfa, manu
   assert.match(main, /unhandledRejection/);
   // Offline par quit kahin nahi: app.quit sirf installing + lock + window band
   const quits = main.match(/app\.quit\(\)/g) || [];
-  assert.equal(quits.length, 3);
+  assert.equal(quits.length, 4);
 });
 
 test('0.1.8: installer silent install ke baad app khud wapas kholta hai', () => {
@@ -116,6 +117,6 @@ test('0.1.8: installer silent install ke baad app khud wapas kholta hai', () => 
   const customInstall = nsh.split('!macro customInstall')[1].split('!macroend')[0];
   assert.match(customInstall, /\$\{if\} \$\{Silent\}/);
   assert.match(customInstall, /ExecShellAsUser.*S Flow Studio\.exe.*--updated/);
-  assert.match(nsh, /-0\.1\.12/);
+  assert.match(nsh, /-0\.1\.14/);
   assert.ok(!/taskkill/i.test(nsh.replace(/;.*$/gm, '')));
 });

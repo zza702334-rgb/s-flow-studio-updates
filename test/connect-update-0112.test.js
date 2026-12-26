@@ -59,7 +59,7 @@ test('0.1.12 screenshot simulation: install koshish fail, app 0.1.9, guard wajah
   // 3 nakam koshishon ke baad guard, lekin force phir bhi
   const tired = { ...attempt, count: 3 };
   assert.equal(updater.decideAutoInstall({
-    attempt: tired, version: '0.1.11', now: now + 86400e3,
+    attempt: tired, version: '0.1.11', now: now + 3600e3,
   }).allowed, false);
   assert.equal(updater.decideAutoInstall({
     attempt: tired, version: '0.1.11', now: now + 86400e3, force: true,
@@ -101,7 +101,7 @@ test('0.1.12: Dobara Try force asal download+verify+installer helper chalata hai
   assert.match(script, /WriteLog 'waiting-app-close'/);
   assert.match(script, /installer-finished/);
   assert.match(script, /update-install-result\.json/);
-  assert.match(script, /-Wait -PassThru/);
+  assert.match(script, /WaitForExit\(600000\)/);
   assert.ok(!/taskkill/i.test(script));
 });
 

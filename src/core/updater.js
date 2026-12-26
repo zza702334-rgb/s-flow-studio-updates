@@ -273,6 +273,26 @@ function cleanupStalePartials(destDir, keepPartPath) {
   return removed;
 }
 
+/**
+ * 0.1.14: purane download shuda installers saaf karo (sirf updates
+ * folder ke Setup-*.exe, maujooda wala kabhi nahi). Har purana
+ * installer ~176 MB khata tha; kai nakam koshishon ke baad disk
+ * bhar kar preflight install rok deta tha. Accounts/userData ki
+ * koi aur file nahi chhooti.
+ */
+function cleanupOldInstallers(destDir, keepPath) {
+  let names = [];
+  try { names = fs.readdirSync(destDir); } catch (_) { return 0; }
+  let removed = 0;
+  for (const name of names) {
+    if (!/^S-Flow-Studio-Setup-.*\.exe$/i.test(name)) continue;
+    const full = path.join(destDir, name);
+    if (keepPath && path.resolve(full) === path.resolve(keepPath)) continue;
+    try { fs.unlinkSync(full); removed += 1; } catch (_) { /* lock ho to agli dafa */ }
+  }
+  return removed;
+}
+
 function fileSize(filePath) {
   try { return fs.statSync(filePath).size; } catch (_) { return 0; }
 }
@@ -479,18 +499,35 @@ function buildInstallHelperArgs(installerPath, pid, appExePath, logPath) {
   const script = [
     logFn,
     `WriteLog 'waiting-app-close' $null $null`,
-    `$deadline = (Get-Date).AddSeconds(120)`,
+    // 0.1.14: app quit par atak jaye to hamesha intezar nahi. Pehle
+    // narmi se band karo, phir sirf usi ek PID ko roko (process tree
+    // kabhi nahi, installer/helper kabhi nahi).
+    `$deadline = (Get-Date).AddSeconds(45)`,
     `while ((Get-Process -Id ${safePid} -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }`,
+    `if (Get-Process -Id ${safePid} -ErrorAction SilentlyContinue) { try { $g = Get-Process -Id ${safePid} -ErrorAction Stop; if ($g.MainWindowHandle -ne 0) { [void]$g.CloseMainWindow() } } catch {}; Start-Sleep -Seconds 5 }`,
+    `if (Get-Process -Id ${safePid} -ErrorAction SilentlyContinue) { Stop-Process -Id ${safePid} -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }`,
     `if (Get-Process -Id ${safePid} -ErrorAction SilentlyContinue) { WriteLog 'app-still-running' 2 $null; exit 2 }`,
-    `Start-Sleep -Seconds 2`,
-    `$inst = Start-Process -FilePath '${safePath}' -ArgumentList '/S' -Wait -PassThru; $instCode = $inst.ExitCode; WriteLog 'installer-finished' $instCode $null`,
+    `Start-Sleep -Seconds 1`,
+    // --updated/--force-run: installer khud app wapas khole; /currentuser:
+    // per-user install, elevation/UAC wala raasta kabhi nahi.
+    `$inst = Start-Process -FilePath '${safePath}' -ArgumentList '/S','--updated','--force-run','/currentuser' -PassThru`,
+    // 0.1.14: installer atak jaye (UAC/dialog) to helper hamesha latka
+    // nahi rahega: 10 minute baad sirf installer PID roko, wajah log
+    // karo, app wapas kholo taake user phansa na rahe.
+    `if (-not $inst.WaitForExit(600000)) { WriteLog 'installer-timeout' 3 $null; Stop-Process -Id $inst.Id -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2; $instCode = 3 } else { $instCode = $inst.ExitCode; WriteLog 'installer-finished' $instCode $null }`,
     `Start-Sleep -Seconds 2`,
     `$cands = @()`,
+    // 0.1.14: shortcut path ke backslash pehle JS string mein gayab ho
+    // jate thay, is liye shortcut target kabhi milta hi nahi tha.
+    // Tartib: shortcut target pehle, phir asal exe. Nayi install
+    // (fallback folder mein bhi) shortcut nayi jagah point karti hai;
+    // purani exe pehle chunne se nayi install ke bawajood purana
+    // version khul jata tha. Nakami par shortcut purana hi rehta hai.
+    `try { $sh = New-Object -ComObject WScript.Shell; foreach ($lnk in @("$env:USERPROFILE\\Desktop\\S Flow Studio.lnk", "$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs\\S Flow Studio.lnk")) { if (Test-Path $lnk) { $cands += $sh.CreateShortcut($lnk).TargetPath } } } catch {}`,
     `if ('${safeExe}') { $cands += '${safeExe}' }`,
-    `try { $sh = New-Object -ComObject WScript.Shell; foreach ($lnk in @("$env:USERPROFILE\Desktop\S Flow Studio.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\S Flow Studio.lnk")) { if (Test-Path $lnk) { $cands += $sh.CreateShortcut($lnk).TargetPath } } } catch {}`,
-    `if ('${safeExe}') { $parent = Split-Path (Split-Path '${safeExe}' -Parent) -Parent; if ($parent) { $cands += @(Get-ChildItem -Path $parent -Directory -Filter 'S Flow Studio*' -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'S Flow Studio.exe' }) } }`,
-    `$exe = $cands | Where-Object { $_ -and (Test-Path $_) } | Sort-Object { (Get-Item $_).LastWriteTime } -Descending | Select-Object -First 1`,
-    `if ($exe) { WriteLog 'relaunched' $instCode $exe; Start-Process -FilePath $exe } else { WriteLog 'no-exe-found' $instCode $null }`,
+    `$exe = $cands | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1`,
+    `if (-not $exe -and '${safeExe}') { $parent = Split-Path (Split-Path '${safeExe}' -Parent) -Parent; if ($parent) { $exe = @(Get-ChildItem -Path $parent -Directory -Filter 'S Flow Studio*' -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'S Flow Studio.exe' } | Where-Object { Test-Path $_ } | Sort-Object { (Get-Item $_).LastWriteTime } -Descending | Select-Object -First 1) } }`,
+    `if ($exe) { WriteLog 'relaunched' $instCode $exe; Start-Process -FilePath $exe -ArgumentList '--updated' } else { WriteLog 'no-exe-found' $instCode $null }`,
   ].join('; ');
   return ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script];
 }
@@ -519,8 +556,8 @@ function decideAutoInstall({ attempt, version, now = Date.now(), force = false }
   if (!attempt || attempt.version !== version) return { allowed: true, reason: 'new-version' };
   const count = Number(attempt.count || 1);
   const elapsed = now - Number(attempt.at || 0);
-  if (count >= MAX_AUTO_ATTEMPTS) {
-    return { allowed: false, reason: 'loop-guard', retryInMs: LOOP_GUARD_MS };
+  if (count >= MAX_AUTO_ATTEMPTS && elapsed < LOOP_GUARD_MS) {
+    return { allowed: false, reason: 'loop-guard', retryInMs: LOOP_GUARD_MS - elapsed };
   }
   if (elapsed < AUTO_RETRY_MS) {
     return { allowed: false, reason: 'just-tried', retryInMs: AUTO_RETRY_MS - elapsed };
@@ -546,6 +583,7 @@ function describeInstallFailure(log) {
   if (!log) return 'Installer ke baad app purane version par wapas khuli; wajah ka record nahi mila (helper shayad chala hi nahi ya antivirus ne roka).';
   if (log.stage === 'app-still-running') return 'Purani app waqt par band nahi hui, is liye installer chalaya hi nahi gaya.';
   if (log.stage === 'waiting-app-close') return 'Installer helper purani app band honay ka intezar karte ruk gaya.';
+  if (log.stage === 'installer-timeout') return 'Installer 10 minute atak gaya tha (shayad ijazat/UAC ya antivirus), is liye roka gaya; purani app mehfooz hai.';
   if (log.stage === 'no-exe-found') return `Installer chala (exit code ${log.installerExitCode}) lekin wapas kholne ke liye app ki file nahi mili.`;
   if (Number(log.installerExitCode) !== 0) return `Installer fail ho gaya (exit code ${log.installerExitCode}); purani app mehfooz hai.`;
   if (log.stage === 'relaunched') return 'Installer kamyab chala lekin app purane version par khuli — ho sakta hai shortcut purani folder par ho.';
@@ -615,6 +653,7 @@ async function downloadAndInstallUpdate({
   let destPath = path.join(destDir, installerFileName(download.url, version, download.fileName));
   try { fs.mkdirSync(destDir, { recursive: true }); } catch (_) { /* download par wajah aayegi */ }
   cleanupStalePartials(destDir, `${destPath}.part`);
+  cleanupOldInstallers(destDir, destPath);
   // Pehle se download shuda sahi file maujood ho to dobara download nahi.
   if (fs.existsSync(destPath)) {
     const existingCheck = verifyDownload(destPath, {
@@ -719,6 +758,7 @@ module.exports = {
   nextRetryDelayMs,
   describeDownloadError,
   cleanupStalePartials,
+  cleanupOldInstallers,
   downloadFile,
   buildInstallHelperArgs,
   launchInstaller,

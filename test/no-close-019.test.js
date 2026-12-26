@@ -126,7 +126,7 @@ test('0.1.9: install kamyab — helper wait karke app wapas kholta hai, loop gua
     spawnImpl: (cmd, args) => { spawned = { cmd, args }; return { unref() {} }; },
   });
   assert.equal(st.state, 'installing');
-  assert.match(spawned.args.join(' '), /-Wait/);
+  assert.match(spawned.args.join(' '), /WaitForExit\(600000\)/);
   assert.match(spawned.args.join(' '), /Start-Process -FilePath \$exe/);
   const attempt = updater.nextAttemptRecord({ attempt: null, version: '0.1.9', now: 1000 });
   assert.equal(updater.decideAutoInstall({ attempt, version: '0.1.9', now: 2000 }).allowed, false);
@@ -135,8 +135,8 @@ test('0.1.9: install kamyab — helper wait karke app wapas kholta hai, loop gua
 test('0.1.9: code audit — quit sirf installing par ek dafa, renderer mein quit nahi', () => {
   const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
   const renderer = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
-  assert.equal((main.match(/app\.quit\(\)/g) || []).length, 3,
-    'quit: installing / single-instance / window-all-closed');
+  assert.equal((main.match(/app\.quit\(\)/g) || []).length, 4,
+    'quit: installing / single-instance / updated-second-instance / window-all-closed');
   assert.match(main, /updateQuitScheduled/);
   assert.match(main, /render-process-gone/);
   assert.match(main, /isDestroyed\(\)\) createWindow/);

@@ -5,7 +5,7 @@
 ; installer rukta NAHI — pehle install folder se chal rahe purane
 ; processes band kiye jate hain (sirf wahi PIDs, installer khud aur
 ; us ka parent kabhi nahi, taskkill /T kabhi nahi), phir bhi lock
-; rahe to nayi alag folder (S Flow Studio-0.1.12, zaroorat par -2,
+; rahe to nayi alag folder (S Flow Studio-0.1.14, zaroorat par -2,
 ; -3...) mein install hota hai, shortcut/registry wahi point karte
 ; hain, purana uninstaller raaste se hata diya jata hai taake wo
 ; error dialog na de, aur purani folder nayi install pakki honay
@@ -114,17 +114,25 @@ Var /GLOBAL sflowOldUninstallString
     ;    ek hi drive ho to kul 1000 MB (nayi app ~503 MB + package)
     System::Call 'kernel32::SetEnvironmentVariable(t "SFLOW_INST_DIR", t "$INSTDIR")'
     System::Call 'kernel32::SetEnvironmentVariable(t "SFLOW_TEMP_DIR", t "$TEMP")'
-    nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$i = $$env:SFLOW_INST_DIR; $$t = $$env:SFLOW_TEMP_DIR; function FreeMB($$p) { $$r = [IO.Path]::GetPathRoot($$p); if (-not $$r) { $$r = $$env:SystemDrive }; return [math]::Floor(([IO.DriveInfo]::new($$r)).AvailableFreeSpace / 1MB) }; $$fi = FreeMB $$i; $$ft = FreeMB $$t; Write-Output ($$fi.ToString() + ' ' + $$ft.ToString()); if ([IO.Path]::GetPathRoot($$i) -eq [IO.Path]::GetPathRoot($$t)) { if ($$fi -lt 1000) { exit 3 } } else { if ($$fi -lt 700) { exit 3 }; if ($$ft -lt 350) { exit 4 } }; exit 0$\""
+    nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$i = $$env:SFLOW_INST_DIR; $$t = $$env:SFLOW_TEMP_DIR; function FreeMB($$p) { $$r = [IO.Path]::GetPathRoot($$p); if (-not $$r) { $$r = $$env:SystemDrive }; return [math]::Floor(([IO.DriveInfo]::new($$r)).AvailableFreeSpace / 1MB) }; $$fi = FreeMB $$i; $$ft = FreeMB $$t; Write-Output ($$fi.ToString() + ' ' + $$ft.ToString()); if ([IO.Path]::GetPathRoot($$i) -eq [IO.Path]::GetPathRoot($$t)) { if ($$fi -lt 750) { exit 3 } } else { if ($$fi -lt 550) { exit 3 }; if ($$ft -lt 250) { exit 4 } }; exit 0$\""
     Pop $0
     Pop $1
     IntCmp $0 3 ${TAG}_disk_low
     IntCmp $0 4 ${TAG}_temp_low
     Goto ${TAG}_disk_ok
   ${TAG}_disk_low:
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Computer mein jagah kam hai. S Flow Studio lagane ke liye takreeban 1000 MB khaali jagah chahiye (abhi drives par khaali MB: $1). Kuch jagah khaali karke Retry dabayen. Cancel karne par purani S Flow Studio aur aap ke accounts bilkul mehfooz rahenge." /SD IDCANCEL IDRETRY ${TAG}_preflight_start
+    ${if} ${Silent}
+      DetailPrint "Jagah kam hai lekin silent update rukegi nahi, koshish jaari hai."
+      Goto ${TAG}_disk_ok
+    ${endif}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Computer mein jagah kam hai. S Flow Studio lagane ke liye takreeban 750 MB khaali jagah chahiye (abhi drives par khaali MB: $1). Kuch jagah khaali karke Retry dabayen. Cancel karne par purani S Flow Studio aur aap ke accounts bilkul mehfooz rahenge." /SD IDCANCEL IDRETRY ${TAG}_preflight_start
     Quit
   ${TAG}_temp_low:
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Computer ki Temp wali drive par jagah kam hai. Takreeban 350 MB khaali jagah chahiye (abhi drives par khaali MB: $1). Kuch jagah khaali karke Retry dabayen. Cancel karne par purani S Flow Studio aur aap ke accounts bilkul mehfooz rahenge." /SD IDCANCEL IDRETRY ${TAG}_preflight_start
+    ${if} ${Silent}
+      DetailPrint "Temp jagah kam hai lekin silent update rukegi nahi."
+      Goto ${TAG}_disk_ok
+    ${endif}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Computer ki Temp wali drive par jagah kam hai. Takreeban 250 MB khaali jagah chahiye (abhi drives par khaali MB: $1). Kuch jagah khaali karke Retry dabayen. Cancel karne par purani S Flow Studio aur aap ke accounts bilkul mehfooz rahenge." /SD IDCANCEL IDRETRY ${TAG}_preflight_start
     Quit
   ${TAG}_disk_ok:
     ; 2) Temp mein .dll test-file (antivirus/lock pehle pakra jaye)
@@ -143,6 +151,10 @@ Var /GLOBAL sflowOldUninstallString
     Sleep 1000
     Goto ${TAG}_temp_test
   ${TAG}_temp_fail:
+    ${if} ${Silent}
+      DetailPrint "Temp test fail hai lekin silent update rukegi nahi."
+      Goto ${TAG}_temp_ok
+    ${endif}
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Computer ki Temp jagah mein file nahi likhi ja rahi. Antivirus rok raha ho sakta hai ya Temp folder band hai. Computer restart karke, antivirus mein ijazat de kar Retry dabayen. Cancel karne par purani S Flow Studio aur aap ke accounts bilkul mehfooz rahenge." /SD IDCANCEL IDRETRY ${TAG}_preflight_start
     Quit
   ${TAG}_temp_ok:
@@ -231,9 +243,9 @@ Var /GLOBAL sflowOldUninstallString
   StrCpy $R6 1
   ${TAG}_pick_loop:
     ${if} $R6 == 1
-      StrCpy $R7 "$R8-0.1.12"
+      StrCpy $R7 "$R8-0.1.14"
     ${else}
-      StrCpy $R7 "$R8-0.1.12-$R6"
+      StrCpy $R7 "$R8-0.1.14-$R6"
     ${endif}
     IfFileExists "$R7\*.*" ${TAG}_pick_next ${TAG}_pick_try
   ${TAG}_pick_try:
@@ -248,7 +260,7 @@ Var /GLOBAL sflowOldUninstallString
     IntOp $R6 $R6 + 1
     IntCmp $R6 99 ${TAG}_pick_last ${TAG}_pick_loop ${TAG}_pick_last
   ${TAG}_pick_last:
-    StrCpy $R7 "$R8-0.1.12-$R6"
+    StrCpy $R7 "$R8-0.1.14-$R6"
     CreateDirectory "$R7"
   ${TAG}_pick_ok:
     Delete "$R7\sflow-preflight.tmp"
@@ -276,6 +288,24 @@ Var /GLOBAL sflowOldUninstallString
 !macroend
 !endif
 
+; --- 0.1.14: purani nakam koshishon ki copies saaf karo. Har
+;     .sflow-old backup / fallback folder ~500 MB khata tha; kai
+;     koshishon ke baad disk bhar kar preflight install rok deta tha.
+;     Sirf saath wali apni copies, maujooda install kabhi nahi,
+;     accounts/userData kabhi nahi. Maujooda exe ho tabhi saaf karo
+;     (exe na ho to backup bahaali ke kaam aa sakta hai).
+!macro sflowCleanupStaleCopies TAG
+  ${if} $R8 != ""
+  ${andIf} ${FileExists} "$R8\S Flow Studio.exe"
+    System::Call 'kernel32::SetEnvironmentVariable(t "SFLOW_OLD_DIR", t r8)'
+    System::Call 'kernel32::SetEnvironmentVariable(t "SFLOW_INST_DIR", t "$INSTDIR")'
+    nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$old = $$env:SFLOW_OLD_DIR; $$inst = $$env:SFLOW_INST_DIR; $$parent = Split-Path $$old -Parent; if ($$parent) { Get-ChildItem -LiteralPath $$parent -Directory -ErrorAction SilentlyContinue | Where-Object { $$_.Name -match '^S Flow Studio(\.sflow-old.*|-0\.1\.\d+.*)$$' -and $$_.FullName -ne $$old -and $$_.FullName -ne $$inst } | ForEach-Object { Remove-Item -LiteralPath $$_.FullName -Recurse -Force -ErrorAction SilentlyContinue } }; exit 0$\""
+    Pop $0
+    Pop $1
+    DetailPrint "Purani nakam copies saaf kar di gayi hain."
+  ${endif}
+!macroend
+
 ; A. Sab se pehle: pichli nakami ki bahaali, app band honay ka
 ;    intezar, phir preflight. Kuch delete nahi hota.
 !macro customInit
@@ -292,6 +322,7 @@ Var /GLOBAL sflowOldUninstallString
     !insertmacro sflowRestoreBackup sflowinit
     StrCpy $sflowBackupDir ""
   ${endif}
+  !insertmacro sflowCleanupStaleCopies sflowinitclean
   StrCpy $R9 0
   sflow_init_wait:
     nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"if (@(Get-Process -Name 'S Flow Studio' -ErrorAction SilentlyContinue).Count -gt 0) { exit 1 } else { exit 0 }$\""
@@ -304,7 +335,13 @@ Var /GLOBAL sflowOldUninstallString
     Sleep 1000
     Goto sflow_init_wait
   sflow_init_closed:
-    Sleep 2000
+    ; App phir bhi chal rahi ho (user ne dobara khol li ho) to sirf
+    ; install folder ke processes band karo, installer/parent kabhi nahi.
+    ${if} $R8 == ""
+      StrCpy $R8 $INSTDIR
+    ${endif}
+    !insertmacro sflowCloseProcesses sflowinitclose
+    Sleep 1000
     !insertmacro sflowPreflight sflowinitpf
 !macroend
 
@@ -442,9 +479,20 @@ Var /GLOBAL sflowOldUninstallString
       ; koshish: processes band, folder backup mein rename, phir
       ; delete; lock files alag alag rename karke dobara delete.
       ; Na saaf ho to wahin reh jaye — nayi app chalti rahegi.
-      StrLen $R7 $sflowOldDir
-      IntCmp $R7 20 sflow_old_skip sflow_old_skip sflow_old_clean
-      sflow_old_clean:
+      ; Guard: sirf "S Flow Studio" par khatam honay wali lambi path
+      ; hi saaf hogi; Program Files wali purani copy bina admin ke
+      ; chhoona bhi nahi (wahin reh jaye, shortcut nayi par hai).
+      StrCpy $R8 $sflowOldDir
+      !insertmacro sflowGuardOldDir sflowinstallg
+      ${if} $0 != "ok"
+        Goto sflow_old_skip
+      ${endif}
+      StrLen $R6 "$PROGRAMFILES"
+      StrCpy $R7 $sflowOldDir $R6
+      StrCmp $R7 "$PROGRAMFILES" sflow_old_skip
+      StrLen $R6 "$PROGRAMFILES64"
+      StrCpy $R7 $sflowOldDir $R6
+      StrCmp $R7 "$PROGRAMFILES64" sflow_old_skip
       StrCpy $R8 $sflowOldDir
       !insertmacro sflowCloseProcesses sflowinstallold
       StrCpy $sflowBackupDir "$sflowOldDir.sflow-old"
@@ -479,8 +527,22 @@ Var /GLOBAL sflowOldUninstallString
     ; chalata, is liye pehle app band hokar wapas nahi khulti thi.
     ; Files/registry/shortcut is point tak lag chuke hote hain.
     ${if} ${Silent}
+      ; 0.1.14: wapas kholne se pehle purani/nayi folder se chalti
+      ; koi app band karo, warna single-instance lock nayi app ko
+      ; rok kar purana version hi saamne rakhta hai.
+      ${if} $sflowOldDir != ""
+        StrCpy $R8 $sflowOldDir
+        !insertmacro sflowCloseProcesses sflowinstallrelaunch
+      ${endif}
+      ${if} $INSTDIR != $sflowOldDir
+        StrCpy $R8 $INSTDIR
+        !insertmacro sflowCloseProcesses sflowinstallrelaunch2
+      ${endif}
       DetailPrint "S Flow Studio khud wapas khul rahi hai..."
       ${StdUtils.ExecShellAsUser} $0 "$INSTDIR\S Flow Studio.exe" "open" "--updated"
+      ${if} $0 != 0
+        ExecShell "open" "$INSTDIR\S Flow Studio.exe" "--updated"
+      ${endif}
     ${endif}
   ${else}
     StrCpy $R8 $sflowOldDir

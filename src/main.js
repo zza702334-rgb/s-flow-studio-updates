@@ -475,6 +475,9 @@ if (!app) {
         if (!updateQuitScheduled) {
           updateQuitScheduled = true;
           setTimeout(() => app.quit(), 4000);
+          // 0.1.14: quit kahin atak jaye (webview/child) to helper
+          // hamesha intezar na kare — 12 second baad pakka exit.
+          setTimeout(() => { try { app.exit(0); } catch (_) { /* ignore */ } }, 12000);
         }
       } else {
         scheduleUpdateCheck(updaterCore.nextRetryDelayMs(updateFailureCount));
@@ -1210,7 +1213,16 @@ if (!app) {
   if (!gotLock) {
     app.quit();
   } else {
-    app.on('second-instance', () => {
+    app.on('second-instance', (_event, argv) => {
+      // 0.1.14: nayi install wapas khulne ki koshish kare aur purani
+      // app single-instance lock ki wajah se use rok de, to purani
+      // khud band ho jaye; helper phir nayi wali khol dega.
+      if (Array.isArray(argv) && argv.includes('--updated') && !updateQuitScheduled) {
+        updateQuitScheduled = true;
+        setTimeout(() => app.quit(), 500);
+        setTimeout(() => { try { app.exit(0); } catch (_) { /* ignore */ } }, 6000);
+        return;
+      }
       // 0.1.9: purani process zinda ho lekin window na ho to nayi
       // window bane — warna dusri launch khud band hokar app band lagti thi.
       if (!mainWindow || mainWindow.isDestroyed()) createWindow();
