@@ -1,6 +1,6 @@
 # S Flow Studio
 
-**Version 0.1.16**
+**Version 0.1.17**
 
 S Flow Studio ek Windows app hai jisme aap apne alag alag Google Flow accounts
 ek hi jagah, alag alag profiles mein chala sakte hain. Har account apni jagah
@@ -30,7 +30,7 @@ wahi crystal orange/white **S** logo. Design badla nahi gaya.
 
 ## Install kaise karen
 
-1. `S-Flow-Studio-Setup-0.1.16.exe` file chalayen.
+1. `S-Flow-Studio-Setup-0.1.17.exe` file chalayen.
 2. Installer khulega — install ki jagah aap khud chun sakte hain.
 3. Install mukammal hone par Desktop aur Start Menu mein **S Flow Studio**
    ka shortcut ban jayega.
@@ -193,7 +193,7 @@ khud-ba-khud delete nahi hota, taake galti se accounts aur videos zaya na hon.
 npm install     # dependencies lagana
 npm start       # app dev mode mein chalana
 npm test        # tests chalana
-npm run dist    # Windows installer banana: dist/S-Flow-Studio-Setup-0.1.16.exe
+npm run dist    # Windows installer banana: dist/S-Flow-Studio-Setup-0.1.17.exe
 node scripts/check-env.js   # machine ki tooling check (node, wine, ffmpeg...)
 ```
 
