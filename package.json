@@ -43,16 +43,17 @@
       ]
     },
     "nsis": {
-      "allowElevation": true,
-      "allowToChangeInstallationDirectory": true,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "deleteAppDataOnUninstall": false,
       "installerIcon": "build/icon.ico",
-      "oneClick": false,
+      "oneClick": true,
       "perMachine": false,
       "shortcutName": "S Flow Studio",
-      "uninstallerIcon": "build/icon.ico"
+      "uninstallerIcon": "build/icon.ico",
+      "runAfterFinish": true
     },
     "productName": "S Flow Studio",
     "win": {
@@ -69,7 +70,7 @@
       "signExecutable": false
     }
   },
-  "description": "S Flow Studio \u2014 alag alag Google Flow accounts, ek hi app mein",
+  "description": "S Flow Studio — alag alag Google Flow accounts, ek hi app mein",
   "main": "src/main.js",
   "name": "s-flow-studio",
   "productName": "S Flow Studio",
@@ -81,7 +82,7 @@
     "start": "electron .",
     "test": "node --test test/*.test.js"
   },
-  "version": "0.1.13",
+  "version": "0.1.14",
   "devDependencies": {
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0"
