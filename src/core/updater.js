@@ -488,7 +488,7 @@ function installDirForExe(appExePath) {
   return dir && dir !== '.' ? dir : '';
 }
 
-function buildInstallHelperArgs(installerPath, pid, appExePath, logPath) {
+function buildInstallHelperArgs(installerPath, pid, appExePath, logPath, { waitForAppClose = true, forceRun = true } = {}) {
   const safePath = String(installerPath).replace(/'/g, "''");
   const safeExe = String(appExePath || '').replace(/'/g, "''");
   const safeInstallDir = installDirForExe(appExePath).replace(/'/g, "''");
@@ -510,6 +510,24 @@ function buildInstallHelperArgs(installerPath, pid, appExePath, logPath) {
   // ummeedwar: asal exe path, Desktop/Start Menu shortcut ka target
   // (fallback folder mein install ho to shortcut wahi point karta hai),
   // aur saath wali 'S Flow Studio*' folderon mein sab se nayi exe.
+  // 0.1.20 side-by-side (Zafar demand: software khula rahe aur
+  // update ho jaye): waitForAppClose=false par helper app band
+  // honay ka intezar NAHI karta, installer foran chalata hai jo
+  // nayi alag folder mein install karke shortcut/registry nayi
+  // jagah kar deta hai. --force-run bhi nahi: template nayi exe
+  // kholne ki koshish kare to single-instance lock par wo mar
+  // jayegi aur purani window saamne aa jayegi. Agli dafa shortcut
+  // se nayi version khulegi. Relaunch wala hissa bhi nahi chalta.
+  if (!waitForAppClose) {
+    const sideScript = [
+      logFn,
+      `WriteLog 'installer-running' $null $null`,
+      safeInstallDir ? `$env:SFLOW_INSTALL_DIR = '${safeInstallDir}'` : `$env:SFLOW_INSTALL_DIR = $null`,
+      `$inst = Start-Process -FilePath '${safePath}' -ArgumentList '/S','--updated','/currentuser' -PassThru`,
+      `if (-not $inst.WaitForExit(600000)) { WriteLog 'installer-timeout' 3 $null; Stop-Process -Id $inst.Id -Force -ErrorAction SilentlyContinue } else { WriteLog 'installer-finished' $inst.ExitCode $null }`,
+    ].join('; ');
+    return ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', sideScript];
+  }
   const script = [
     logFn,
     `WriteLog 'waiting-app-close' $null $null`,
@@ -530,7 +548,7 @@ function buildInstallHelperArgs(installerPath, pid, appExePath, logPath) {
     safeInstallDir ? `$env:SFLOW_INSTALL_DIR = '${safeInstallDir}'` : `$env:SFLOW_INSTALL_DIR = $null`,
     // --updated/--force-run: installer khud app wapas khole; /currentuser:
     // per-user install, elevation/UAC wala raasta kabhi nahi.
-    `$inst = Start-Process -FilePath '${safePath}' -ArgumentList '/S','--updated','--force-run','/currentuser' -PassThru`,
+    `$inst = Start-Process -FilePath '${safePath}' -ArgumentList '/S','--updated'${forceRun ? ",'--force-run'" : ''},'/currentuser' -PassThru`,
     // 0.1.14: installer atak jaye (UAC/dialog) to helper hamesha latka
     // nahi rahega: 10 minute baad sirf installer PID roko, wajah log
     // karo, app wapas kholo taake user phansa na rahe.
@@ -567,7 +585,12 @@ function buildInstallHelperArgs(installerPath, pid, appExePath, logPath) {
  * "Dobara Try Karo" dabaye to force se ek koshish phir hogi.
  * attempt: { version, at (ms), count } | null
  */
-const LOOP_GUARD_MS = 12 * 60 * 60 * 1000; // purana naam, tests/compat
+// 0.1.20: 12 ghante wala guard Zafar ko phansa raha tha — 3
+// koshishon ke baad poora din update ruk jati thi aur dobara
+// kholne par wahi message aata tha. Ab guard sirf 30 minute:
+// loop bhi nahi banega (side-by-side mein app band hi nahi
+// hoti) aur update aadhe ghante baad khud dobara try hogi.
+const LOOP_GUARD_MS = 30 * 60 * 1000; // purana naam, tests/compat
 const AUTO_RETRY_MS = 2 * 60 * 1000;
 const MAX_AUTO_ATTEMPTS = 3;
 /**
@@ -611,6 +634,7 @@ function parseInstallLog(text) {
 function describeInstallFailure(log) {
   if (!log) return 'Installer ke baad app purane version par wapas khuli; wajah ka record nahi mila (helper shayad chala hi nahi ya antivirus ne roka).';
   if (log.stage === 'app-still-running') return 'Purani app waqt par band nahi hui, is liye installer chalaya hi nahi gaya.';
+  if (log.stage === 'installer-running') return 'Installer chal raha tha lekin mukammal honay ka record nahi mila.';
   if (log.stage === 'waiting-app-close') return 'Installer helper purani app band honay ka intezar karte ruk gaya.';
   if (log.stage === 'installer-timeout') return 'Installer 10 minute atak gaya tha (shayad ijazat/UAC ya antivirus), is liye roka gaya; purani app mehfooz hai.';
   if (log.stage === 'no-exe-found') return `Installer chala (exit code ${log.installerExitCode}) lekin wapas kholne ke liye app ki file nahi mili.`;
@@ -619,16 +643,28 @@ function describeInstallFailure(log) {
   return `Install ka aakhri marhala: ${log.stage}.`;
 }
 
+/** 0.1.20: side-by-side install mukammal ho chuka hai? Log mein
+ *  installer-finished/relaunched + exit 0 aur attempt wahi version
+ *  ho to update tayyar hai — dobara install nahi, app band nahi. */
+function isUpdateReady({ log, attempt, version } = {}) {
+  if (!log || !attempt || attempt.version !== version) return false;
+  return Number(log.installerExitCode) === 0
+    && (log.stage === 'installer-finished' || log.stage === 'relaunched');
+}
+
 /** Installer launch: Windows par wait-helper ke through, warna seedha /S. */
 function launchInstaller(installerPath, spawnImpl = spawn, {
   pid = process.pid,
   platform = process.platform,
   appExePath = process.execPath,
   logPath = null,
+  sideBySide = false,
 } = {}) {
   const isWindows = platform === 'win32';
   const child = isWindows
-    ? spawnImpl('powershell.exe', buildInstallHelperArgs(installerPath, pid, appExePath, logPath), {
+    ? spawnImpl('powershell.exe', buildInstallHelperArgs(installerPath, pid, appExePath, logPath, {
+      waitForAppClose: !sideBySide, forceRun: !sideBySide,
+    }), {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
@@ -657,13 +693,14 @@ async function launchInstallerVerified(installerPath, spawnImpl = spawn, {
   platform = process.platform,
   appExePath = process.execPath,
   logPath = null,
+  sideBySide = false,
   verifyMs = 2500,
   sleepImpl = sleep,
 } = {}) {
   const effectiveLog = logPath || null;
   if (effectiveLog) { try { fs.unlinkSync(effectiveLog); } catch (_) { /* purana log nahi tha */ } }
   const child = launchInstaller(installerPath, spawnImpl, {
-    pid, platform, appExePath, logPath: effectiveLog,
+    pid, platform, appExePath, logPath: effectiveLog, sideBySide,
   });
   if (platform !== 'win32') return { ok: true, child };
   let spawnError = null;
@@ -717,6 +754,7 @@ async function downloadAndInstallUpdate({
   platform = process.platform,
   appExePath = process.execPath,
   installLogPath = null,
+  sideBySide = false,
 } = {}) {
   if (!download || !download.url) {
     return {
@@ -806,7 +844,7 @@ async function downloadAndInstallUpdate({
   if (launch) {
     try {
       const launched = await launchInstallerVerified(destPath, spawnImpl, {
-        pid, platform, appExePath,
+        pid, platform, appExePath, sideBySide,
         logPath: installLogPath || path.join(destDir, 'update-install-result.json'),
         sleepImpl: sleepImpl || sleep,
       });
@@ -821,7 +859,9 @@ async function downloadAndInstallUpdate({
   }
   return {
     state: 'installing',
-    message: `Update ${version || ''} install ho raha hai. App thodi dair band hokar naye version mein khud wapas khul jayegi, kuch na karein.`.replace('  ', ' '),
+    message: (sideBySide
+      ? `Update ${version || ''} peeche lag raha hai, software khula rahega. Lag jane par band karke dobara kholo ge to nayi version khulegi.`
+      : `Update ${version || ''} install ho raha hai. App thodi dair band hokar naye version mein khud wapas khul jayegi, kuch na karein.`).replace('  ', ' '),
     percent: 100,
     mbDone: download.size ? mb(download.size) : 0,
     mbTotal: download.size ? mb(download.size) : 0,
@@ -857,6 +897,7 @@ module.exports = {
   parseInstallLog,
   describeInstallFailure,
   decideAutoInstall,
+  isUpdateReady,
   nextAttemptRecord,
   downloadAndInstallUpdate,
 };
