@@ -54,7 +54,7 @@
       "shortcutName": "S Flow Studio",
       "uninstallerIcon": "build/icon.ico",
       "runAfterFinish": true,
-      "guid": "d134d84b-ecdc-5601-826e-150f4c1061fa"
+      "guid": "7c9e2a41-5b6d-5e8f-a1c2-3d4e5f6a7b8c"
     },
     "productName": "S Flow Studio",
     "win": {
@@ -83,7 +83,7 @@
     "start": "electron .",
     "test": "node --test test/*.test.js"
   },
-  "version": "0.1.19",
+  "version": "0.1.20",
   "devDependencies": {
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0"
