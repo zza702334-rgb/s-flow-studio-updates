@@ -21,10 +21,10 @@ const main = fs.readFileSync(path.join(root, 'src', 'main.js'), 'utf8');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
 test('0.1.19: version ek, fallback naam naya', () => {
-  assert.equal(pkg.version, '0.1.19');
-  assert.equal(require('../src/core/version').CURRENT_VERSION, '0.1.19');
-  assert.match(nsh, /-0\.1\.19/);
-  assert.ok(!/-0\.1\.18/.test(nsh));
+  assert.equal(pkg.version, '0.1.20');
+  assert.equal(require('../src/core/version').CURRENT_VERSION, '0.1.20');
+  assert.match(nsh, /-0\.1\.20/);
+  assert.ok(!/-0\.1\.19/.test(nsh));
 });
 
 test('0.1.19: installer khud foran relaunch nahi, template ek hi relaunch', () => {
@@ -48,7 +48,7 @@ test('0.1.19: main second-instance --updated par quit nahi karta', () => {
   const second = main.split("app.on('second-instance'")[1].split('app.whenReady')[0];
   assert.ok(!/app\.quit|app\.exit/.test(second));
   assert.match(second, /createWindow|mainWindow\.focus/);
-  assert.equal((main.match(/app\.quit\(\)/g) || []).length, 3);
+  assert.equal((main.match(/app\.quit\(\)/g) || []).length, 2); // 0.1.20 update quit gaya
 });
 
 test('0.1.19: helper chalti hui chuni exe ko dobara launch nahi bhejta', () => {

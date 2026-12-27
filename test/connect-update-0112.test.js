@@ -59,7 +59,7 @@ test('0.1.12 screenshot simulation: install koshish fail, app 0.1.9, guard wajah
   // 3 nakam koshishon ke baad guard, lekin force phir bhi
   const tired = { ...attempt, count: 3 };
   assert.equal(updater.decideAutoInstall({
-    attempt: tired, version: '0.1.11', now: now + 3600e3,
+    attempt: tired, version: '0.1.11', now: now + 600e3, // 0.1.20: guard 30 minute
   }).allowed, false);
   assert.equal(updater.decideAutoInstall({
     attempt: tired, version: '0.1.11', now: now + 86400e3, force: true,

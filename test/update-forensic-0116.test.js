@@ -20,8 +20,8 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 const OLD_GUID = 'd1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44';
 
 test('0.1.16: version ek, naya GUID purane mutex/registry se alag', () => {
-  assert.equal(pkg.version, '0.1.19');
-  assert.equal(require('../src/core/version').CURRENT_VERSION, '0.1.19');
+  assert.equal(pkg.version, '0.1.20');
+  assert.equal(require('../src/core/version').CURRENT_VERSION, '0.1.20');
   assert.ok(pkg.build.nsis.guid);
   assert.notEqual(pkg.build.nsis.guid, OLD_GUID);
   assert.equal(pkg.build.nsis.oneClick, true);

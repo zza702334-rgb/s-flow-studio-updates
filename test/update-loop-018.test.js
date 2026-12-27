@@ -84,8 +84,8 @@ test('0.1.8: loop guard — wahi version dobara khud install nahi, force par hog
   assert.equal(blocked.reason, 'just-tried');
   assert.equal(updater.decideAutoInstall({ attempt, version: '0.1.8', now: now + 3600e3 }).allowed, true);
   assert.equal(updater.decideAutoInstall({
-    attempt: { ...attempt, count: 3 }, version: '0.1.8', now: now + 3600e3,
-  }).reason, 'loop-guard');
+    attempt: { ...attempt, count: 3 }, version: '0.1.8', now: now + 600e3,
+  }).reason, 'loop-guard'); // 0.1.20: guard 30 minute, 12 ghante nahi
   // Dobara Try (force) par koshish hogi, count badhega
   assert.equal(updater.decideAutoInstall({ attempt, version: '0.1.8', now: now + 3600e3, force: true }).allowed, true);
   assert.equal(updater.nextAttemptRecord({ attempt, version: '0.1.8', now: now + 3600e3 }).count, 2);
@@ -102,14 +102,14 @@ test('0.1.8: main process — catch-all, attempt yaad, quit se pehle waqfa, manu
   assert.match(main, /Server se connect hai/);
   assert.match(main, /saveUpdateAttempt\(updaterCore\.nextAttemptRecord/);
   assert.match(main, /clearUpdateAttempt\(\)/);
-  assert.match(main, /setTimeout\(\(\) => app\.quit\(\), 4000\)/);
+  assert.match(main, /sideBySide: true/); // 0.1.20: app band nahi hoti
   assert.match(main, /runUpdateCheck\(\{ force: true \}\)/);
   assert.match(main, /update check ki koi bhi ghalti app band nahi karegi/);
   assert.match(main, /uncaughtException/);
   assert.match(main, /unhandledRejection/);
-  // Offline par quit kahin nahi: app.quit sirf installing + lock + window band
+  // 0.1.20: update par quit kahin nahi — sirf lock + window band
   const quits = main.match(/app\.quit\(\)/g) || [];
-  assert.equal(quits.length, 3); // installing + lock + window-all-closed
+  assert.equal(quits.length, 2); // lock + window-all-closed
 });
 
 test('0.1.8: installer silent install ke baad app khud wapas kholta hai', () => {
@@ -118,6 +118,6 @@ test('0.1.8: installer silent install ke baad app khud wapas kholta hai', () => 
   assert.match(customInstall, /\$\{if\} \$\{Silent\}/);
   assert.ok(!customInstall.replace(/;.*$/gm, '').includes('ExecShellAsUser'));
   assert.match(customInstall, /SFLOW_NEW_EXE/);
-  assert.match(nsh, /-0\.1\.19/);
+  assert.match(nsh, /-0\.1\.20/);
   assert.ok(!/taskkill/i.test(nsh.replace(/;.*$/gm, '')));
 });

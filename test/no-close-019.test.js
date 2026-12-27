@@ -135,9 +135,9 @@ test('0.1.9: install kamyab — helper wait karke app wapas kholta hai, loop gua
 test('0.1.9: code audit — quit sirf installing par ek dafa, renderer mein quit nahi', () => {
   const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
   const renderer = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
-  assert.equal((main.match(/app\.quit\(\)/g) || []).length, 3,
-    'quit: installing / single-instance / window-all-closed (0.1.19: --updated par quit nahi)');
-  assert.match(main, /updateQuitScheduled/);
+  assert.equal((main.match(/app\.quit\(\)/g) || []).length, 2,
+    'quit: single-instance / window-all-closed (0.1.20: update par app band nahi)');
+  assert.match(main, /installPollTimer/);
   assert.match(main, /render-process-gone/);
   assert.match(main, /isDestroyed\(\)\) createWindow/);
   assert.doesNotMatch(renderer, /app\.quit|process\.exit/);

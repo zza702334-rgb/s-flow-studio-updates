@@ -19,7 +19,7 @@ const nshCode = nsh.replace(/;.*$/gm, '');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
 test('0.1.14: one-click per-user installer, elevation/UAC raasta band', () => {
-  assert.equal(pkg.version, '0.1.19');
+  assert.equal(pkg.version, '0.1.20');
   assert.equal(pkg.build.nsis.oneClick, true);
   assert.equal(pkg.build.nsis.allowElevation, false);
   assert.equal(pkg.build.nsis.perMachine, false);
@@ -47,7 +47,7 @@ test('0.1.14: purani nakam copies saaf, maujooda install/accounts mehfooz', () =
 });
 
 test('0.1.14: fallback naam naya, relaunch se pehle purani app band', () => {
-  assert.match(nsh, /-0\.1\.19/);
+  assert.match(nsh, /-0\.1\.20/);
   assert.ok(!/-0\.1\.14/.test(nsh));
   const customInstall = nsh.split('!macro customInstall')[1].split('!macroend')[0];
   const closeAt = customInstall.indexOf('sflowinstallrelaunch');
@@ -102,9 +102,9 @@ test('0.1.14 upgrade path: 0.1.11, attempt 0.1.13 fail, 0.1.14 khud try + instal
   assert.equal(updater.decideAutoInstall({ attempt, version: '0.1.13', now }).allowed, true);
   assert.equal(updater.decideAutoInstall({ attempt, version: '0.1.14', now }).allowed, true);
   assert.equal(updater.decideAutoInstall({ attempt, version: '0.1.14', now }).reason, 'new-version');
-  // Wahi version 3 koshishon ke baad 12 ghante guard, phir khud khule
+  // Wahi version 3 koshishon ke baad 30 minute guard, phir khud khule
   const tired = { version: '0.1.14', at: now, count: 3 };
-  assert.equal(updater.decideAutoInstall({ attempt: tired, version: '0.1.14', now: now + 3600e3 }).allowed, false);
+  assert.equal(updater.decideAutoInstall({ attempt: tired, version: '0.1.14', now: now + 600e3 }).allowed, false);
   assert.equal(updater.decideAutoInstall({
     attempt: tired, version: '0.1.14', now: now + updater.LOOP_GUARD_MS + 1,
   }).allowed, true);
@@ -140,9 +140,10 @@ test('0.1.14 upgrade path: 0.1.11, attempt 0.1.13 fail, 0.1.14 khud try + instal
     'purana installer saaf ho gaya');
 });
 
-test('0.1.14/0.1.19: main — quit atakne par exit, --updated par quit nahi', () => {
+test('0.1.14/0.1.19/0.1.20: main — update par quit/exit nahi, --updated par quit nahi', () => {
   const main = fs.readFileSync(path.join(root, 'src', 'main.js'), 'utf8');
-  assert.match(main, /app\.exit\(0\)/);
+  assert.ok(!/app\.exit\(0\)/.test(main), '0.1.20 side-by-side: zabardasti exit nahi');
+  assert.match(main, /sideBySide: true/);
   assert.match(main, /second-instance', \(_event, argv\)/);
   // 0.1.19: --updated dusri launch chalti (nayi) app ko band nahi karti
   const second = main.split("app.on('second-instance'")[1].split('app.whenReady')[0];
