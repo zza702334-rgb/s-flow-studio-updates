@@ -360,6 +360,7 @@ if (!app) {
   // Server se fully connected rehne ka nizam:
   // startup check + online transition + resume + periodic/backoff retry.
   let updateCheckInFlight = false;
+  let installPollTimer = null; // 0.1.20 side-by-side install ka result dekho
   let pendingForceUpdate = false; // Dobara Try in-flight check mein gum na ho
   let updateQuitScheduled = false;
   let updateFailureCount = 0;
@@ -423,6 +424,24 @@ if (!app) {
       // purani ho to khud band hokar dobara koshish nahi hogi. App
       // chalti rahegi, wajah screen par, Dobara Try se force hoga.
       const attempt = loadUpdateAttempt();
+      // 0.1.20: side-by-side install pehle hi mukammal ho chuka ho
+      // (log pakka) to dobara install nahi, app band nahi — sirf
+      // batao ke agli dafa nayi version khulegi.
+      let readyLog = null;
+      try {
+        readyLog = updaterCore.parseInstallLog(fs.readFileSync(
+          path.join(updatesDir, 'update-install-result.json'), 'utf8'));
+      } catch (_) { /* log nahi hai */ }
+      if (updaterCore.isUpdateReady({ log: readyLog, attempt, version: result.version })) {
+        setUpdateStatus({
+          ...result,
+          state: 'update-ready',
+          connected: true,
+          message: `Server se connect hai (${result.sourceName || 'update server'}). Update ${result.version} lag chuki hai. Software khula rahega; band karke dobara kholo ge to nayi version khulegi.`,
+        });
+        scheduleUpdateCheck(PERIODIC_CHECK_MS);
+        return { ...updateStatus };
+      }
       const guard = updaterCore.decideAutoInstall({
         attempt, version: result.version, force,
       });
@@ -439,7 +458,7 @@ if (!app) {
         }
         const retryNote = guard.reason === 'just-tried'
           ? ' Thodi dair mein khud dobara koshish hogi.'
-          : '';
+          : ` Takreeban ${Math.max(1, Math.ceil((guard.retryInMs || 0) / 60000))} minute baad khud dobara koshish hogi.`;
         setUpdateStatus({
           ...result,
           state: 'update-blocked',
@@ -455,6 +474,7 @@ if (!app) {
       const installResult = await updaterCore.downloadAndInstallUpdate({
         download: result.download,
         version: result.version,
+        sideBySide: true,
         destDir: updatesDir,
         installLogPath: path.join(updatesDir, 'update-install-result.json'),
         onProgress: (progress) => setUpdateStatus({ ...progress, connected: true }),
@@ -465,20 +485,56 @@ if (!app) {
         saveUpdateAttempt(updaterCore.nextAttemptRecord({
           attempt: loadUpdateAttempt(), version: result.version,
         }));
-        // Wait-helper detached chal raha hai: wo is app ke PID ke band
-        // honay ke baad hi installer chalata hai, is liye app foran normal
-        // quit karti hai taake files unlock ho jayein. taskkill /T kabhi
-        // nahi — normal quit hai.
-        // 0.1.9: quit sirf yahin, sirf ek dafa, sirf jab installer
-        // asal mein chal raha ho. Connect/download/install fail par
-        // yahan kabhi nahi pohonchta, app chalti rehti hai.
-        if (!updateQuitScheduled) {
-          updateQuitScheduled = true;
-          setTimeout(() => app.quit(), 4000);
-          // 0.1.14: quit kahin atak jaye (webview/child) to helper
-          // hamesha intezar na kare — 12 second baad pakka exit.
-          setTimeout(() => { try { app.exit(0); } catch (_) { /* ignore */ } }, 12000);
-        }
+        // 0.1.20 (Zafar demand: software khula rahe aur update ho
+        // jaye): app band NAHI hogi. Installer peeche nayi alag
+        // folder mein install karke shortcut nayi jagah kar dega.
+        // Helper log dekh kar natija screen par aayega; band karke
+        // dobara kholne par nayi version khulegi. Pehli hop par
+        // purani app (0.1.19 tak) khud band hoti hai, lekin
+        // installer side-by-side hai is liye nayi app template se
+        // ek dafa khul jayegi.
+        if (installPollTimer) clearInterval(installPollTimer);
+        let pollCount = 0;
+        installPollTimer = setInterval(() => {
+          pollCount += 1;
+          let log = null;
+          try {
+            log = updaterCore.parseInstallLog(fs.readFileSync(
+              path.join(updatesDir, 'update-install-result.json'), 'utf8'));
+          } catch (_) { /* log abhi nahi */ }
+          if (log && (log.stage === 'installer-finished' || log.stage === 'relaunched')) {
+            clearInterval(installPollTimer); installPollTimer = null;
+            if (Number(log.installerExitCode) === 0) {
+              setUpdateStatus({
+                state: 'update-ready', connected: true,
+                serverVersion: result.serverVersion, version: result.version,
+                percent: 100, mbDone: 0, mbTotal: 0,
+                message: `Update ${result.version} lag gayi hai. Software khula rahega; band karke dobara kholo ge to nayi version khulegi.`,
+              });
+            } else {
+              setUpdateStatus({
+                state: 'error', connected: true,
+                serverVersion: result.serverVersion, version: result.version,
+                percent: 100, mbDone: 0, mbTotal: 0,
+                message: `Update install nahi ho saka. Asal wajah: ${updaterCore.describeInstallFailure(log)} App band nahi hogi; "Dobara Try Karo" dabane par phir koshish hogi.`,
+              });
+            }
+            scheduleUpdateCheck(PERIODIC_CHECK_MS);
+          } else if (log && (log.stage === 'installer-failed' || log.stage === 'installer-timeout')) {
+            clearInterval(installPollTimer); installPollTimer = null;
+            setUpdateStatus({
+              state: 'error', connected: true,
+              serverVersion: result.serverVersion, version: result.version,
+              percent: 100, mbDone: 0, mbTotal: 0,
+              message: `Update install nahi ho saka. Asal wajah: ${updaterCore.describeInstallFailure(log)} App band nahi hogi; "Dobara Try Karo" dabane par phir koshish hogi.`,
+            });
+            scheduleUpdateCheck(PERIODIC_CHECK_MS);
+          } else if (pollCount >= 144) { // 12 minute
+            clearInterval(installPollTimer); installPollTimer = null;
+            scheduleUpdateCheck(PERIODIC_CHECK_MS);
+          }
+        }, 5000);
+        if (typeof installPollTimer.unref === 'function') installPollTimer.unref();
       } else {
         scheduleUpdateCheck(updaterCore.nextRetryDelayMs(updateFailureCount));
         updateFailureCount += 1;
