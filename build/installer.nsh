@@ -5,7 +5,7 @@
 ; installer rukta NAHI — pehle install folder se chal rahe purane
 ; processes band kiye jate hain (sirf wahi PIDs, installer khud aur
 ; us ka parent kabhi nahi, taskkill /T kabhi nahi), phir bhi lock
-; rahe to nayi alag folder (S Flow Studio-0.1.19, zaroorat par -2,
+; rahe to nayi alag folder (S Flow Studio-0.1.20, zaroorat par -2,
 ; -3...) mein install hota hai, shortcut/registry wahi point karte
 ; hain, purana uninstaller raaste se hata diya jata hai taake wo
 ; error dialog na de, aur purani folder nayi install pakki honay
@@ -75,6 +75,7 @@ Var /GLOBAL sflowInstLocked
 Var /GLOBAL sflowOldUninstallString
 Var /GLOBAL sflowPrevDir
 Var /GLOBAL sflowExplicitDir
+Var /GLOBAL sflowSideBySide
 !endif
 
 ; --- 0.1.16: har marhala log file mein. Purana helper koi log nahi
@@ -96,7 +97,17 @@ Var /GLOBAL sflowExplicitDir
 ;     nahi sakti thi — 'record nahi mila' aata tha. Ab installer
 ;     chale to record pakka milega, chahe helper purana ho.
 !macro sflowResultJson STAGE CODE
+  ; 0.1.20 PAKKI KHAMI: Electron userData productName se banta hai
+  ; (%APPDATA%\S Flow Studio), lekin yahan sirf s-flow-studio
+  ; hardcode tha — installer result likhta tha, app parhti kahin
+  ; aur thi, is liye 'record nahi mila' aata raha. Ab dono jagah.
   SetShellVarContext current
+  CreateDirectory "$APPDATA\S Flow Studio\updates"
+  ClearErrors
+  FileOpen $9 "$APPDATA\S Flow Studio\updates\update-install-result.json" w
+  IfErrors +3
+    FileWrite $9 '{"stage":"${STAGE}","installerExitCode":${CODE},"relaunchedExe":null,"at":"installer"}'
+    FileClose $9
   CreateDirectory "$APPDATA\s-flow-studio\updates"
   ClearErrors
   FileOpen $9 "$APPDATA\s-flow-studio\updates\update-install-result.json" w
@@ -199,11 +210,25 @@ Var /GLOBAL sflowExplicitDir
       StrCpy $sflowPrevDir $R5
     ${endif}
   ${endif}
+  ${if} $sflowPrevDir == ""
+    ReadRegStr $R5 HKCU "Software\d134d84b-ecdc-5601-826e-150f4c1061fa" InstallLocation
+    ${if} $R5 != ""
+    ${andIf} ${FileExists} "$R5\S Flow Studio.exe"
+      StrCpy $sflowPrevDir $R5
+    ${endif}
+  ${endif}
+  ${if} $sflowPrevDir == ""
+    ReadRegStr $R5 HKLM "Software\d134d84b-ecdc-5601-826e-150f4c1061fa" InstallLocation
+    ${if} $R5 != ""
+    ${andIf} ${FileExists} "$R5\S Flow Studio.exe"
+      StrCpy $sflowPrevDir $R5
+    ${endif}
+  ${endif}
   ; 0.1.16: InstallLocation na mile to UninstallString aur shortcut
   ; target se asal jagah (purana + naya GUID, HKCU + HKLM, Desktop /
   ; Start Menu / Public). Sirf wahi folder jahan asal exe maujood ho.
   ${if} $sflowPrevDir == ""
-    nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$dirs=@(); foreach($$h in @('HKCU:','HKLM:')){ foreach($$g in @('d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44','${APP_GUID}')){ try{ $$u=(Get-ItemProperty -Path ($$h+'\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\'+$$g) -ErrorAction Stop).UninstallString; if($$u -match '^\"([^\"]+)\"'){ $$dirs+=Split-Path $$matches[1] -Parent } }catch{} } }; try{ $$sh=New-Object -ComObject WScript.Shell; foreach($$lnk in @((Join-Path $$env:USERPROFILE 'Desktop\\S Flow Studio.lnk'),(Join-Path $$env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\S Flow Studio.lnk'),(Join-Path $$env:PUBLIC 'Desktop\\S Flow Studio.lnk'))){ if(Test-Path $$lnk){ $$tp=$$sh.CreateShortcut($$lnk).TargetPath; if($$tp){ $$dirs+=Split-Path $$tp -Parent } } } }catch{}; foreach($$d in $$dirs){ if($$d -and (Test-Path (Join-Path $$d 'S Flow Studio.exe'))){ Write-Output $$d; exit 0 } }; exit 1$\""
+    nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$dirs=@(); foreach($$h in @('HKCU:','HKLM:')){ foreach($$g in @('d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44','d134d84b-ecdc-5601-826e-150f4c1061fa','${APP_GUID}')){ try{ $$u=(Get-ItemProperty -Path ($$h+'\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\'+$$g) -ErrorAction Stop).UninstallString; if($$u -match '^\"([^\"]+)\"'){ $$dirs+=Split-Path $$matches[1] -Parent } }catch{} } }; try{ $$sh=New-Object -ComObject WScript.Shell; foreach($$lnk in @((Join-Path $$env:USERPROFILE 'Desktop\\S Flow Studio.lnk'),(Join-Path $$env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\S Flow Studio.lnk'),(Join-Path $$env:PUBLIC 'Desktop\\S Flow Studio.lnk'))){ if(Test-Path $$lnk){ $$tp=$$sh.CreateShortcut($$lnk).TargetPath; if($$tp){ $$dirs+=Split-Path $$tp -Parent } } } }catch{}; foreach($$d in $$dirs){ if($$d -and (Test-Path (Join-Path $$d 'S Flow Studio.exe'))){ Write-Output $$d; exit 0 } }; exit 1$\""
     Pop $0
     Pop $R5
     ${if} $0 == 0
@@ -215,6 +240,7 @@ Var /GLOBAL sflowExplicitDir
   !insertmacro sflowLog "resolve prev=[$sflowPrevDir] instdir=[$INSTDIR] explicit=[$sflowExplicitDir]"
   ${if} $sflowPrevDir != ""
   ${andIf} $sflowExplicitDir == ""
+  ${andIf} $sflowSideBySide != "1"
     StrCpy $INSTDIR $sflowPrevDir
     StrCpy $appExe "$INSTDIR\S Flow Studio.exe"
     DetailPrint "Purani install jagah mil gayi, update wahin lagegi: $INSTDIR"
@@ -358,9 +384,9 @@ Var /GLOBAL sflowExplicitDir
   StrCpy $R6 1
   ${TAG}_pick_loop:
     ${if} $R6 == 1
-      StrCpy $R7 "$R8-0.1.19"
+      StrCpy $R7 "$R8-0.1.20"
     ${else}
-      StrCpy $R7 "$R8-0.1.19-$R6"
+      StrCpy $R7 "$R8-0.1.20-$R6"
     ${endif}
     IfFileExists "$R7\*.*" ${TAG}_pick_next ${TAG}_pick_try
   ${TAG}_pick_try:
@@ -375,7 +401,7 @@ Var /GLOBAL sflowExplicitDir
     IntOp $R6 $R6 + 1
     IntCmp $R6 99 ${TAG}_pick_last ${TAG}_pick_loop ${TAG}_pick_last
   ${TAG}_pick_last:
-    StrCpy $R7 "$R8-0.1.19-$R6"
+    StrCpy $R7 "$R8-0.1.20-$R6"
     CreateDirectory "$R7"
   ${TAG}_pick_ok:
     Delete "$R7\sflow-preflight.tmp"
@@ -396,6 +422,8 @@ Var /GLOBAL sflowExplicitDir
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}" UninstallString
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" UninstallString
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" UninstallString
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d134d84b-ecdc-5601-826e-150f4c1061fa" UninstallString
+  DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\d134d84b-ecdc-5601-826e-150f4c1061fa" UninstallString
 !macroend
 
 !macro sflowRestoreOldUninstaller TAG
@@ -416,7 +444,7 @@ Var /GLOBAL sflowExplicitDir
   ${andIf} ${FileExists} "$R8\S Flow Studio.exe"
     System::Call 'kernel32::SetEnvironmentVariable(t "SFLOW_OLD_DIR", t r8)'
     System::Call 'kernel32::SetEnvironmentVariable(t "SFLOW_INST_DIR", t "$INSTDIR")'
-    nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$old = $$env:SFLOW_OLD_DIR; $$inst = $$env:SFLOW_INST_DIR; $$parent = Split-Path $$old -Parent; if ($$parent) { Get-ChildItem -LiteralPath $$parent -Directory -ErrorAction SilentlyContinue | Where-Object { $$_.Name -match '^S Flow Studio(\.sflow-old.*|-0\.1\.\d+.*)$$' -and $$_.FullName -ne $$old -and $$_.FullName -ne $$inst } | ForEach-Object { Remove-Item -LiteralPath $$_.FullName -Recurse -Force -ErrorAction SilentlyContinue } }; exit 0$\""
+    nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$old = $$env:SFLOW_OLD_DIR; $$inst = $$env:SFLOW_INST_DIR; $$running = @(Get-CimInstance Win32_Process -Filter \"Name='S Flow Studio.exe'\" -ErrorAction SilentlyContinue | ForEach-Object { Split-Path $$_.ExecutablePath -Parent }); $$parent = Split-Path $$old -Parent; if ($$parent) { Get-ChildItem -LiteralPath $$parent -Directory -ErrorAction SilentlyContinue | Where-Object { $$_.Name -match '^S Flow Studio(\.sflow-old.*|-0\.1\.\d+.*)$$' -and $$_.FullName -ne $$old -and $$_.FullName -ne $$inst -and $$running -notcontains $$_.FullName } | ForEach-Object { Remove-Item -LiteralPath $$_.FullName -Recurse -Force -ErrorAction SilentlyContinue } }; exit 0$\""
     Pop $0
     Pop $1
     DetailPrint "Purani nakam copies saaf kar di gayi hain."
@@ -433,7 +461,25 @@ Var /GLOBAL sflowExplicitDir
   StrCpy $sflowOldUninstallString ""
   StrCpy $sflowPrevDir ""
   StrCpy $sflowExplicitDir ""
+  StrCpy $sflowSideBySide ""
+  !insertmacro sflowResultJson "installer-started" 0
   !insertmacro sflowResolvePrevDir sflowinitresolve
+  ; 0.1.20 SIDE-BY-SIDE (Zafar demand: software khula rahe aur
+  ; update ho jaye): silent update purani folder ko chhoota hi
+  ; nahi — nayi alag folder (purani ke saath wali -0.1.20) mein
+  ; install, shortcut/registry nayi jagah. Purani app khuli ho
+  ; to bhi files lock nahi hotin, koi process band nahi hota.
+  ; Pehli hop (purana helper app band karke installer chalaye)
+  ; par bhi yahi hoga aur template nayi app ek dafa kholega.
+  ${if} ${Silent}
+  ${andIf} $sflowExplicitDir == ""
+  ${andIf} $sflowPrevDir != ""
+    StrCpy $R8 $sflowPrevDir
+    !insertmacro sflowPickFallback sflowinitside
+    StrCpy $sflowSideBySide "1"
+    !insertmacro sflowDisableOldUninstaller sflowinitside2
+    !insertmacro sflowLog "side-by-side instdir=[$INSTDIR] old=[$sflowPrevDir]"
+  ${endif}
   StrCpy $R8 $sflowPrevDir
   ${if} $R8 == ""
     StrCpy $R8 $INSTDIR
@@ -446,6 +492,11 @@ Var /GLOBAL sflowExplicitDir
     StrCpy $sflowBackupDir ""
   ${endif}
   !insertmacro sflowCleanupStaleCopies sflowinitclean
+  ${if} $sflowSideBySide == "1"
+    ; Khuli app ko band nahi karna, intezar bhi nahi.
+    !insertmacro sflowPreflight sflowinitsidepf
+    Goto sflow_init_done
+  ${endif}
   StrCpy $R9 0
   sflow_init_wait:
     nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"if (@(Get-Process -Name 'S Flow Studio' -ErrorAction SilentlyContinue).Count -gt 0) { exit 1 } else { exit 0 }$\""
@@ -468,6 +519,7 @@ Var /GLOBAL sflowExplicitDir
     ${endif}
     Sleep 1000
     !insertmacro sflowPreflight sflowinitpf
+  sflow_init_done:
 !macroend
 
 ; B. Install section mein, purana uninstaller chalne se pehle:
@@ -491,6 +543,12 @@ Var /GLOBAL sflowExplicitDir
       Sleep 1000
   !else
     !insertmacro sflowResolvePrevDir sflowcheckresolve
+    ${if} $sflowSideBySide == "1"
+      !insertmacro sflowPreflight sflowchecksidepf
+      StrCpy $sflowOldDir $sflowPrevDir
+      !insertmacro sflowLog "check side-by-side instdir=[$INSTDIR] old=[$sflowOldDir]"
+      Goto sflow_backup_done
+    ${endif}
     !insertmacro sflowPreflight sflowcheckpf
     StrCpy $R8 $sflowPrevDir
     ${if} $R8 == ""
@@ -613,6 +671,15 @@ Var /GLOBAL sflowExplicitDir
       ; Guard: sirf "S Flow Studio" par khatam honay wali lambi path
       ; hi saaf hogi; Program Files wali purani copy bina admin ke
       ; chhoona bhi nahi (wahin reh jaye, shortcut nayi par hai).
+      ; 0.1.20: purani app abhi khuli ho (side-by-side) to us ki
+      ; folder bilkul nahi chhooni — agli update saaf kar degi.
+      System::Call 'kernel32::SetEnvironmentVariable(t "SFLOW_OLD_DIR", t "$sflowOldDir")'
+      nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$d = $$env:SFLOW_OLD_DIR; $$n = @(Get-CimInstance Win32_Process -Filter \"Name='S Flow Studio.exe'\" -ErrorAction SilentlyContinue | Where-Object { $$_.ExecutablePath -and (Split-Path $$_.ExecutablePath -Parent) -eq $$d }).Count; if ($$n -gt 0) { exit 1 } else { exit 0 }$\""
+      Pop $0
+      Pop $1
+      ${if} $0 != 0
+        Goto sflow_old_skip
+      ${endif}
       StrCpy $R8 $sflowOldDir
       !insertmacro sflowGuardOldDir sflowinstallg
       ${if} $0 != "ok"
@@ -670,7 +737,7 @@ Var /GLOBAL sflowExplicitDir
     ; 0.1.15: pehle ki nakam koshish se C: default jagah par pari
     ; copy (~500 MB) saaf karo, agar asal install kahin aur hai.
     System::Call 'kernel32::SetEnvironmentVariable(t "SFLOW_INST_DIR", t "$INSTDIR")'
-    nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$inst = $$env:SFLOW_INST_DIR; $$root = Join-Path $$env:LOCALAPPDATA 'Programs'; if ($$root -and (Test-Path $$root)) { Get-ChildItem -LiteralPath $$root -Directory -ErrorAction SilentlyContinue | Where-Object { $$_.Name -match '^S Flow Studio(-0\.1\.\d+.*)?$$' -and $$_.FullName -ne $$inst } | ForEach-Object { Remove-Item -LiteralPath $$_.FullName -Recurse -Force -ErrorAction SilentlyContinue } }; exit 0$\""
+    nsExec::ExecToStack "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command $\"$$inst = $$env:SFLOW_INST_DIR; $$running = @(Get-CimInstance Win32_Process -Filter \"Name='S Flow Studio.exe'\" -ErrorAction SilentlyContinue | ForEach-Object { Split-Path $$_.ExecutablePath -Parent }); $$root = Join-Path $$env:LOCALAPPDATA 'Programs'; if ($$root -and (Test-Path $$root)) { Get-ChildItem -LiteralPath $$root -Directory -ErrorAction SilentlyContinue | Where-Object { $$_.Name -match '^S Flow Studio(-0\.1\.\d+.*)?$$' -and $$_.FullName -ne $$inst -and $$running -notcontains $$_.FullName } | ForEach-Object { Remove-Item -LiteralPath $$_.FullName -Recurse -Force -ErrorAction SilentlyContinue } }; exit 0$\""
     Pop $0
     Pop $1
     !insertmacro sflowLog "installed instdir=[$INSTDIR] old=[$sflowOldDir] fallback=[$sflowFallback]"
@@ -689,7 +756,10 @@ Var /GLOBAL sflowExplicitDir
     ; raasta purani disk ki taraf ishara na kare.
     WriteRegStr HKCU "Software\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" InstallLocation "$INSTDIR"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" UninstallString '"$INSTDIR\Uninstall S Flow Studio.exe" /currentuser'
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" DisplayVersion "0.1.19"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d1dcbce9-914b-5ef0-bc6f-88b6e6a0cd44" DisplayVersion "0.1.20"
+    WriteRegStr HKCU "Software\d134d84b-ecdc-5601-826e-150f4c1061fa" InstallLocation "$INSTDIR"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d134d84b-ecdc-5601-826e-150f4c1061fa" UninstallString '"$INSTDIR\Uninstall S Flow Studio.exe" /currentuser'
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\d134d84b-ecdc-5601-826e-150f4c1061fa" DisplayVersion "0.1.20"
     ClearErrors
     ; 0.1.8: silent update install ke baad app khud wapas khule.
     ; Assisted installer silent mode mein finish-page wala run nahi
@@ -699,13 +769,15 @@ Var /GLOBAL sflowExplicitDir
       ; 0.1.14: wapas kholne se pehle purani/nayi folder se chalti
       ; koi app band karo, warna single-instance lock nayi app ko
       ; rok kar purana version hi saamne rakhta hai.
-      ${if} $sflowOldDir != ""
-        StrCpy $R8 $sflowOldDir
-        !insertmacro sflowCloseProcesses sflowinstallrelaunch
-      ${endif}
-      ${if} $INSTDIR != $sflowOldDir
-        StrCpy $R8 $INSTDIR
-        !insertmacro sflowCloseProcesses sflowinstallrelaunch2
+      ${if} $sflowSideBySide != "1"
+        ${if} $sflowOldDir != ""
+          StrCpy $R8 $sflowOldDir
+          !insertmacro sflowCloseProcesses sflowinstallrelaunch
+        ${endif}
+        ${if} $INSTDIR != $sflowOldDir
+          StrCpy $R8 $INSTDIR
+          !insertmacro sflowCloseProcesses sflowinstallrelaunch2
+        ${endif}
       ${endif}
       ; 0.1.19 PAKKI KHAMI (Zafar PC 2026-12-27: update download
       ; hui, app band hui, wapas nahi khuli): yahan pehle khud bhi
